@@ -111,8 +111,7 @@ public enum BMSFamily: String, CaseIterable, Codable {
         if n.range(of: "^BT[0-9]+$", options: .regularExpression) != nil { return .yanyang }
         let prefixes: [(Self, [String])] = [(.ant,["ANT"]),(.yanyang,["YYBMS","YY-","彦阳"]),
             (.jikong,["JK-","JK_","极空"]),(.jbd,["JBD","SP","DB","嘉佰达","XIAOXIANG","DP04S","GJ-"]),
-            (.luxing,["EM2APP"]),(.lanbao,["BLUEBABE","BLUE","LB"]),(.yadi,["亚迪智电"]),(.mingtang,["明唐","MINGTANG"]),
-            (.xiaoha,["小哈锂电","小哈智电"])]
+            (.luxing,["EM2APP"]),(.lanbao,["BLUEBABE","BLUE","LB"]),(.yadi,["亚迪智电"]),(.mingtang,["明唐","MINGTANG"])]
         if let match = prefixes.first(where: { $0.1.contains { n.hasPrefix($0) } }) { return match.0 }
         if n.range(of: "^AP2[0-9]S", options: .regularExpression) != nil { return .jbd }
         let services = services.map { $0.uppercased().replacingOccurrences(of: "0000-1000-8000-00805F9B34FB", with: "") }
