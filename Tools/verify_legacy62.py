@@ -79,9 +79,9 @@ appended = re.search(r'case cfmoto5 = 10, cfmoto62 = 11([^\n]*)', settings).grou
 assert [name.strip() for name in appended.strip(', ').split(',')] == [
     'cfmoto700MT', 'cfmoto800MT', 'cfmoto675SRR', 'benelliTRK', 'vogeDS800X', 'zontes368E',
     'zontes368G', 'zontes703RR', 'qjSRT550', 'kove625X', 'moriniXCape1200', 'kove450Rally',
-    'kove800X', 'shouqu', 'zeehoAE4i', 'koveInstrument'
-], 'upstream profile IDs 10-27 changed'
+    'kove800X', 'shouqu', 'zeehoAE4i', 'koveInstrument', 'zxmoto25', 'zxmoto26', 'ns150la', 'sundiroNS125LA'
+], 'upstream profile IDs 10-31 changed'
 assert '.zeehoFive, .zeehoAE4i, .cfmoto5' in settings
 assert 'headUnitOutput.selectedSegmentIndex = output.menuIndex' in settings
 print('PASS: 6.2 baseline restored by approved upstream dimension/BMS/presentation adapters; original hashes and protocol preserved')
-print('PASS: development IDs 0-8 preserved, legacy AE2 9 migrates, upstream CFMOTO/motorcycle/AE4i IDs 10-27 preserved')
+print('PASS: development IDs 0-8 preserved, legacy AE2 9 migrates, upstream CFMOTO/motorcycle/AE4i IDs 10-31 preserved')
