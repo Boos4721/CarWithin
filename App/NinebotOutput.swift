@@ -307,18 +307,18 @@ final class NinebotOutput {
                 }
                 if usesJPEG {
                     guard let lastReply else {
-                        if now - origin >= Self.jpegReplyTimeout { report(CWL("未收到仪表回应，请检查 Wi-Fi 和仪表 IP。")) }
+                        if now - origin >= Self.jpegReplyTimeout { report(CWL("未收到仪表回应，请检查 Wi-Fi 和仪表 IP。"), phase: .ready) }
                         return
                     }
                     guard now - lastReply < Self.jpegReplyTimeout else {
                         let message = CWL("仪表已停止回应，4.3 寸投屏已结束。")
                         onLog(message)
-                        report(message)
+                        report(message, phase: .failed)
                         close()
                         return
                     }
                     try sendJPEGFrame(to: video, at: now)
-                    report(sentPicture ? CWL("仪表已回应。手机已发送画面，仪表显示状态未知。") : CWL("仪表已回应，等待发送画面…"))
+                    report(sentPicture ? CWL("仪表已回应。手机已发送画面，仪表显示状态未知。") : CWL("仪表已回应，等待发送画面…"), phase: sentPicture ? .sending : .responding)
                     return
                 }
                 if let lastReply, now - lastReply < 4 {
