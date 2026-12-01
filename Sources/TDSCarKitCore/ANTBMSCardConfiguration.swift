@@ -4,7 +4,7 @@ import Foundation
 /// Shared card content and scale for the phone and instrument video.
 public struct ANTBMSCardConfiguration: Equatable, Sendable {
     public enum Field: String, CaseIterable, Sendable {
-        case charge, voltage, temperature, current, power, cellDelta, capacity, remaining
+        case charge, voltage, temperature, current, power, cellDelta, capacitySummary, capacity, remaining
 
         public var title: String {
             switch self {
@@ -14,6 +14,7 @@ public struct ANTBMSCardConfiguration: Equatable, Sendable {
             case .current: "电流"
             case .power: "功率"
             case .cellDelta: "单体压差"
+            case .capacitySummary: "剩余 / 总容量"
             case .capacity: "总容量"
             case .remaining: "剩余容量"
             }
@@ -35,6 +36,15 @@ public struct ANTBMSCardConfiguration: Equatable, Sendable {
             case .power: return "\(reading.power)W"
             case .capacity, .remaining: return "--Ah" // Handled above with explicit availability.
             case .cellDelta: return "压差 " + (reading.cellDelta.map { String(format: "%.0fmV", $0 * 1000) } ?? "--mV")
+            case .capacitySummary:
+                // ANT BMS already parses capacityAh (total) and remainingAh
+                // (current) from the protocol. Show remaining/total in the
+                // compact form requested for the dashboard card.
+                // ANT 协议已解析总容量 capacityAh 与当前容量 remainingAh；
+                // 按小程序样式显示「当前/总容量」，例如 116.79/210.0A。
+                guard reading.available.contains("capacity"),
+                      reading.available.contains("remaining") else { return "--/--Ah" }
+                return String(format: "%.2f/%.1fAh", reading.remainingAh, reading.capacityAh)
             }
         }
     }
@@ -69,8 +79,14 @@ public struct ANTBMSCardConfiguration: Equatable, Sendable {
         public var title: String { self == .classic ? "经典两行" : "大字卡片" }
     }
     public enum LossDisplay: Int, CaseIterable, Sendable {
-        case compact, hidden
-        public var title: String { self == .compact ? "紧凑提示" : "隐藏卡片" }
+        case compact, hidden, legacy
+        public var title: String {
+            switch self {
+            case .compact: "紧凑提示"
+            case .hidden: "隐藏卡片"
+            case .legacy: "连接状态"
+            }
+        }
     }
     public enum Scene: String, CaseIterable, Sendable {
         case riding, monitoring, charging
@@ -129,7 +145,7 @@ public struct ANTBMSCardConfiguration: Equatable, Sendable {
                 styleRawValue: Int? = nil, lossDisplayRawValue: Int? = nil,
                 anchorX: Double? = nil, anchorY: Double? = nil) {
         style = styleRawValue.flatMap(Style.init(rawValue:)) ?? .classic
-        lossDisplay = lossDisplayRawValue.flatMap(LossDisplay.init(rawValue:)) ?? .compact
+        lossDisplay = lossDisplayRawValue.flatMap(LossDisplay.init(rawValue:)) ?? .legacy
         if let anchorX, let anchorY, anchorX.isFinite, anchorY.isFinite {
             customAnchor = Anchor(x: anchorX, y: anchorY)
         } else { customAnchor = nil }

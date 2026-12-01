@@ -107,11 +107,6 @@ public enum BMSFamily: String, CaseIterable, Codable {
     public static func identify(name: String, services: [String] = [], manufacturerID: UInt16? = nil, manufacturerData: Data? = nil) -> Self? {
         let n = name.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         guard !n.hasPrefix("CJ01") else { return nil }
-        if n.hasPrefix("DL-BMS") { return .dl }
-        // iOS data includes the two-byte company ID; never identify from FFE0 alone.
-        if manufacturerID == 0x6c64, let manufacturerData,
-           Array(manufacturerData.prefix(6)) == [0x64, 0x6c, 0x6b, 0x6a, 0x6d, 0x6b] { return .dl }
-        if advertisedSOC(n) != nil { return .xiaoha }
         if n.range(of: "^FD[0-9A-F]{6,}$", options: .regularExpression) != nil { return .yadi }
         if n.range(of: "^BT[0-9]+$", options: .regularExpression) != nil { return .yanyang }
         let prefixes: [(Self, [String])] = [(.ant,["ANT"]),(.yanyang,["YYBMS","YY-","彦阳"]),
@@ -126,6 +121,12 @@ public enum BMSFamily: String, CaseIterable, Codable {
         if has("FEE9") { return .yanyang }
         if has("FA00") { return .mingtang }
         if has("FFE0"), (manufacturerID == 0x0b65 || manufacturerID == 0x4b4a) { return .jikong }
+        // Existing name and service classifications take precedence over DL advertisement matching.
+        if n.hasPrefix("DL-BMS") { return .dl }
+        // iOS data includes the two-byte company ID; never identify from FFE0 alone.
+        if manufacturerID == 0x6c64, let manufacturerData,
+           Array(manufacturerData.prefix(6)) == [0x64, 0x6c, 0x6b, 0x6a, 0x6d, 0x6b] { return .dl }
+        if advertisedSOC(n) != nil || n.hasPrefix("小哈锂电") || n.hasPrefix("小哈智电") { return .xiaoha }
         return nil // FFE0 and Nordic UART alone never select a protocol.
     }
 }

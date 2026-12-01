@@ -45,17 +45,6 @@ final class BMSDLTests: XCTestCase {
         let seq = serial ?? UInt16(BMSBytes(peer.request).le16(5))
         return try BMSDLSession.crypt(BMSDLSession.frame(function: function, content: content ?? payload(), serial: seq, response: true), shared: peer.shared, encrypt: true)
     }
-    func testIdentificationRequiresNameOrFullManufacturerMarker() {
-        XCTAssertEqual(BMSFamily.identify(name: "dl-bms-01"), .dl)
-        XCTAssertEqual(BMSFamily.identify(name: "", manufacturerID: 0x6c64, manufacturerData: Data(hex("646c6b6a6d6b01020304050600"))), .dl)
-        XCTAssertNil(BMSFamily.identify(name: "UART", services: ["FFE0", "FFE2"]))
-        XCTAssertNil(BMSFamily.identify(name: "", manufacturerID: 0x6c64))
-        XCTAssertNil(BMSFamily.identify(name: "", manufacturerID: 0x6c64, manufacturerData: Data(hex("646c61626364"))))
-        XCTAssertEqual(BMSFamily.dl.title, "电岭电量计")
-        XCTAssertEqual(BMSFamily.dl.shortName, "电岭")
-        XCTAssertEqual(BMSFamily.dl.channels, [.init("FFE0", "FFE1", "FFE2")])
-        XCTAssertEqual(BMSFamily.luxing.channels, [.init("FFE0", "FFE2", "FFE1")])
-    }
     func testCategoriesPartitionFamiliesWithStableOrderAndPreserveSavedIDs() throws {
         XCTAssertEqual(BMSFamily.Category.allCases, [.protectionBoard, .meter])
         XCTAssertEqual(BMSFamily.Category.protectionBoard.families, [.ant, .jikong, .yanyang, .jbd, .yadi, .mingtang, .xiaoha])
@@ -69,9 +58,31 @@ final class BMSDLTests: XCTestCase {
                 XCTAssertEqual(try JSONDecoder().decode(BMSFamily.self, from: JSONEncoder().encode(family)), family)
             }
         }
-        XCTAssertEqual(BMSFamily.dl.rawValue, "dl")
+        let savedIDs: [(String, BMSFamily)] = [
+            ("ant", .ant), ("yanyang", .yanyang), ("jikong", .jikong), ("lanbao", .lanbao),
+            ("jbd", .jbd), ("luxing", .luxing), ("dl", .dl)
+        ]
+        for (savedID, family) in savedIDs {
+            XCTAssertEqual(BMSFamily(rawValue: savedID), family)
+            XCTAssertEqual(family.rawValue, savedID)
+            XCTAssertTrue(family.supportsGATT)
+        }
         XCTAssertEqual(BMSFamily.Category.protectionBoard.title, "保护板")
         XCTAssertEqual(BMSFamily.Category.meter.title, "电量计")
+    }
+    func testIdentificationRequiresNameOrFullManufacturerMarker() {
+        XCTAssertEqual(BMSFamily.identify(name: "dl-bms-01"), .dl)
+        XCTAssertEqual(BMSFamily.identify(name: "", manufacturerID: 0x6c64, manufacturerData: Data(hex("646c6b6a6d6b01020304050600"))), .dl)
+        let dlMarker = Data(hex("646c6b6a6d6b01020304050600"))
+        XCTAssertEqual(BMSFamily.identify(name: "ANT-Test", manufacturerID: 0x6c64, manufacturerData: dlMarker), .ant)
+        XCTAssertEqual(BMSFamily.identify(name: "", services: ["FF00"], manufacturerID: 0x6c64, manufacturerData: dlMarker), .jbd)
+        XCTAssertNil(BMSFamily.identify(name: "UART", services: ["FFE0", "FFE2"]))
+        XCTAssertNil(BMSFamily.identify(name: "", manufacturerID: 0x6c64))
+        XCTAssertNil(BMSFamily.identify(name: "", manufacturerID: 0x6c64, manufacturerData: Data(hex("646c61626364"))))
+        XCTAssertEqual(BMSFamily.dl.title, "电岭电量计")
+        XCTAssertEqual(BMSFamily.dl.shortName, "电岭")
+        XCTAssertEqual(BMSFamily.dl.channels, [.init("FFE0", "FFE1", "FFE2")])
+        XCTAssertEqual(BMSFamily.luxing.channels, [.init("FFE0", "FFE2", "FFE1")])
     }
     func testSecp256k1PublishedTwoGeneratorPointAndInvalidPublicKeys() throws {
         let pair = try BMSDLSession.keyPair(privateKey: [UInt8](repeating: 0, count: 31)+[2])
