@@ -1,0 +1,44 @@
+name: Build iOS IPA
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate project
+        run: |
+          mkdir -p artifacts
+          xcodebuild -version
+          python3 Tools/generate_project.py
+      - name: Native protocol and display tests
+        shell: bash
+        run: |
+          set -o pipefail
+          for script in test_bms test_bms_display test_ninebot_canvas test_zeeho_bms test_motorcycle test; do
+            bash "Tools/$script.sh" 2>&1 | tee "artifacts/$script.log"
+          done
+      - name: Build iPhone and iPad Release
+        shell: bash
+        run: |
+          set -o pipefail
+          xcodebuild -project TDSCarKit.xcodeproj -scheme TDSCarKit -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/CarWithinBuild" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= build 2>&1 | tee artifacts/ios-build.log
+      - name: Package IPA
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/CarWithinPackage/Payload"
+          ditto "$RUNNER_TEMP/CarWithinBuild/Build/Products/Release-iphoneos/TDSCarKit.app" "$RUNNER_TEMP/CarWithinPackage/Payload/TDSCarKit.app"
+          cd "$RUNNER_TEMP/CarWithinPackage"
+          ditto -c -k --keepParent Payload "$GITHUB_WORKSPACE/artifacts/CarWithin-1.0.7-build19-unsigned.ipa"
+          cd "$GITHUB_WORKSPACE"
+          shasum -a 256 artifacts/*.ipa > artifacts/SHA256SUMS.txt
+          git rev-parse HEAD > artifacts/source-commit.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: CarWithin-main-${{ github.run_number }}
+          path: artifacts/
+          retention-days: 14
