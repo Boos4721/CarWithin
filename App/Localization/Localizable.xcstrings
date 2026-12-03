@@ -23886,6 +23886,75 @@
         }
       }
     }
+,
+    "发送请求后先等待「车机已就绪」，再按一下车上的 P 键。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "After sending the request, wait for the vehicle-ready message before pressing P."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "发送请求后先等待「车机已就绪」，再按一下车上的 P 键。"
+          }
+        }
+      }
+    },
+    "按电池设备筛选": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filter by battery device"
+          }
+        }
+      }
+    },
+    "本次与历史记录": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Current and past records"
+          }
+        }
+      }
+    },
+    "正在等待车机就绪，请先不要按 P 键": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for the vehicle to be ready. Do not press P yet."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在等待车机就绪，请先不要按 P 键"
+          }
+        }
+      }
+    },
+    "重新配对当前所选车辆，无需删除记录；等车机就绪后再按 P 键。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pair the selected vehicle again without deleting its record. Wait for the ready message before pressing P."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新配对当前所选车辆，无需删除记录；等车机就绪后再按 P 键。"
+          }
+        }
+      }
+    }
   },
   "version" : "1.0"
 }
