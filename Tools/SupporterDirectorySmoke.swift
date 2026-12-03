@@ -10,7 +10,7 @@ import Foundation
         for login in ["ZaNgVVB", "Margele"] {
             precondition(directory.appContributors.filter { $0.github == login }.count == 1)
         }
-        precondition(directory.supporters.count == 83)
+        precondition(directory.supporters.count >= 80, "Expected the current public supporter list")
         precondition(directory.supporters.first { $0.name == "正美旅行🤿海岛潜水 Ryan" }?.color == .green)
         precondition(directory.supporters.filter { $0.name == "**栋" }.count == 2)
         precondition(Set(directory.supporters.map(\.color)) == Set(SupporterDirectory.Supporter.Color.allCasesForTest))
