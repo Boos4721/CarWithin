@@ -333,7 +333,6 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
     func centralManager(_ central:CBCentralManager,didConnect item:CBPeripheral) {
         guard enabled,item === peripheral else{return}
         connectedAt=ProcessInfo.processInfo.systemUptime
-        retryDelay=1.5
         consecutiveWriteErrors=0
         update("已连接蓝牙，正在发现 \(selectedFamily.shortName) 通道…", phase: .discovering)
         item.discoverServices(Array(Set(selectedFamily.channels.map(\.service))).map(CBUUID.init(string:)))
@@ -343,7 +342,7 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
     private func disconnected(_ item:CBPeripheral,_ reason:String) {
         if disconnecting.removeValue(forKey: item.identifier) != nil {if enabled,peripheral==nil{scheduleReconnect()};return}
         guard item === peripheral else{return}
-        clearConnection();guard enabled else{return};update(reason+"，等待重连", phase: .reconnecting);scheduleReconnect()
+        clearConnection(keepSample: true);guard enabled else{return};update(reason+"，等待重连", phase: .reconnecting);scheduleReconnect()
     }
     func peripheral(_ item:CBPeripheral,didDiscoverServices error:Error?) {
         guard enabled,item === peripheral else{return}
@@ -382,7 +381,7 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
         }
         writer = next.writer
         reader = next.reader
-        sendQueue=[];writePending=false;sample=nil;lastValidAt=nil
+        sendQueue=[];writePending=false;lastValidAt=nil
         parser=BMSReadOnlyProtocol(family:selectedFamily,password:access?.password,mac:access?.mac)
         channelAt=ProcessInfo.processInfo.systemUptime
         update("正在订阅 \(selectedFamily.shortName) 候选通道 \(linkIndex+1)/\(links.count)…", phase: .subscribing)
@@ -481,10 +480,10 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
             if writePending{return}
         }
     }
-    private func failConnection(_ message:String, phase: BMSConnectionPhase = .reconnecting){clearConnection();update(message, phase: phase);scheduleReconnect()}
-    private func clearConnection() {
+    private func failConnection(_ message:String, phase: BMSConnectionPhase = .reconnecting){clearConnection(keepSample: phase == .reconnecting);update(message, phase: phase);scheduleReconnect()}
+    private func clearConnection(keepSample: Bool = false) {
         let previous=peripheral
-        peripheral=nil;writer=nil;reader=nil;sample=nil;connectedAt=nil;channelAt=nil;lastValidAt=nil
+        peripheral=nil;writer=nil;reader=nil;if !keepSample { sample=nil };connectedAt=nil;channelAt=nil;lastValidAt=nil
         links=[];linkIndex = -1;remainingServices=0;writePending=false;sendQueue=[];access=nil;consecutiveWriteErrors=0
         parser=BMSReadOnlyProtocol(family:.ant)
         previous?.delegate=nil
