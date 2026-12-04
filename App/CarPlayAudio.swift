@@ -8,6 +8,7 @@ import Network
 private final class AudioDatagramPort {
     let port: UInt16
     private var source: DispatchSourceRead?
+    private var receiveBuffer = [UInt8](repeating: 0, count: 65_536)
     var onPacket: ((Data) -> Void)?
     init(queue: DispatchQueue, peerAddress: String) throws {
         let fd = socket(AF_INET, SOCK_DGRAM, 0)
@@ -27,13 +28,18 @@ private final class AudioDatagramPort {
         source.setEventHandler { [weak self] in
             guard let self else { return }
             // Bound the work per dispatch so media cannot starve control traffic.
-            var bytes = [UInt8](repeating: 0, count: 65536)
             for _ in 0..<32 {
                 var peer = sockaddr_in(); var size = socklen_t(MemoryLayout<sockaddr_in>.size)
-                let length = withUnsafeMutablePointer(to: &peer) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { recvfrom(fd, &bytes, 65536, 0, $0, &size) } }
+                let length = self.receiveBuffer.withUnsafeMutableBufferPointer { buffer in
+                    withUnsafeMutablePointer(to: &peer) {
+                        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                            recvfrom(fd, buffer.baseAddress, buffer.count, 0, $0, &size)
+                        }
+                    }
+                }
                 guard length > 0 else { break }
                 guard peer.sin_addr.s_addr == allowed.s_addr else { continue }
-                self.onPacket?(Data(bytes.prefix(length)))
+                self.onPacket?(Data(self.receiveBuffer.prefix(length)))
             }
         }
         source.setCancelHandler { close(fd) }; source.resume()
