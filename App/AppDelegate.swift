@@ -42,14 +42,12 @@ struct StopCarPlayIntent: AppIntent {
 @available(iOS 16.0, *)
 struct CarWithinShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
-        [
-            AppShortcut(intent: OpenCarWithinIntent(), phrases: ["打开 \(.applicationName)"],
-                        shortTitle: "打开 CarWithin", systemImageName: "car.side"),
-            AppShortcut(intent: StartCarPlayIntent(), phrases: ["在 \(.applicationName) 启动本机 CarPlay"],
-                        shortTitle: "启动 CarPlay", systemImageName: "carplay"),
-            AppShortcut(intent: StopCarPlayIntent(), phrases: ["在 \(.applicationName) 停止本机 CarPlay"],
-                        shortTitle: "停止 CarPlay", systemImageName: "stop.circle")
-        ]
+        AppShortcut(intent: OpenCarWithinIntent(), phrases: ["打开 \(.applicationName)"],
+                    shortTitle: "打开 CarWithin", systemImageName: "car.side")
+        AppShortcut(intent: StartCarPlayIntent(), phrases: ["在 \(.applicationName) 启动本机 CarPlay"],
+                    shortTitle: "启动 CarPlay", systemImageName: "carplay")
+        AppShortcut(intent: StopCarPlayIntent(), phrases: ["在 \(.applicationName) 停止本机 CarPlay"],
+                    shortTitle: "停止 CarPlay", systemImageName: "stop.circle")
     }
 }
 #endif
