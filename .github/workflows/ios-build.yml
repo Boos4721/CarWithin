@@ -13,6 +13,10 @@ on:
           - macos-15
           - macos-15-intel
         default: macos-15
+      skip_integration_checks:
+        description: Skip the slower ZEEHO and Tailing integration smoke checks
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -67,6 +71,7 @@ jobs:
           "$RUNNER_TEMP/CarWithinExperienceStoreSmoke" | tee artifacts/profile-migration.log
 
       - name: Verify ZEEHO and Tailing integration
+        if: ${{ !inputs.skip_integration_checks }}
         shell: bash
         run: |
           set -o pipefail
