@@ -880,6 +880,10 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         ninebotVehicle.onLog = { [weak self] message in
             self?.log("九号车辆：" + message)
         }
+        ninebotVehicle.onHandlebarControl = { [weak self] control in
+            guard let self, self.running, self.outputMode == .ninebot43 else { return }
+            self.receiver.press(control)
+        }
         ninebotVehicle.onSelectionChanged = { [weak self] in self?.saveActiveVehicleProfile() }
         ninebotVehicleObservation = ninebotVehicle.$status.combineLatest(ninebotVehicle.$garage, ninebotVehicle.$phase, ninebotVehicle.$readyForButtonPress)
             .sink { [weak self] status, garage, _, ready in
