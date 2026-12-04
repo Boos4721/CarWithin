@@ -42,7 +42,10 @@ private extension NinebotVehicleConnection {
             client.fixtureChannel(item)
             client.fixturePrecommunication(index: 0)
             precondition(client.phase == .needsPairing && NinebotVehicleKeyStore.generatedKeys == 0)
-            client.beginPairing()
+            guard let confirmedTarget = client.pairingTarget else {
+                fatalError("Expected a pairing target after the instrument reports readiness")
+            }
+            client.beginPairing(confirmedTarget: confirmedTarget)
             precondition(client.phase == .pairing && NinebotVehicleKeyStore.generatedKeys == 1)
             client.handle(VehicleBLEFrame(src: 0x04, dst: 0x3e, command: 0x5c, index: 0))
             precondition(client.readyForButtonPress)
