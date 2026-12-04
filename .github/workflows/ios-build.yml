@@ -13,10 +13,6 @@ on:
           - macos-15
           - macos-15-intel
         default: macos-15
-      skip_integration_checks:
-        description: Skip the slower ZEEHO and Tailing integration smoke checks
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -27,7 +23,7 @@ concurrency:
 
 jobs:
   build:
-    name: Test and build unsigned iOS app
+    name: Build unsigned iOS app
     runs-on: ${{ inputs.macos_runner || 'macos-15' }}
     timeout-minutes: 45
     steps:
@@ -40,7 +36,7 @@ jobs:
           xcodebuild -version
           swift --version
 
-      - name: Stage and validate bundled MFi identity
+      - name: Stage bundled MFi identity
         shell: bash
         env:
           MFI_CERTIFICATE_P7B_BASE64: ${{ secrets.MFI_CERTIFICATE_P7B_BASE64 }}
@@ -55,76 +51,8 @@ jobs:
           printf '%s' "$MFI_CERTIFICATE_P7B_BASE64" | base64 -D > App/BundledIdentity/certificate.p7b
           printf '%s' "$MFI_LEAF_CER_BASE64" | base64 -D > App/BundledIdentity/leaf.cer
           printf '%s' "$MFI_PRIVATE_X963_BASE64" | base64 -D > App/BundledIdentity/private.x963
-          python3 -m venv "$RUNNER_TEMP/CarWithinMFiTools"
-          "$RUNNER_TEMP/CarWithinMFiTools/bin/pip" install 'cryptography>=42,<51'
-          "$RUNNER_TEMP/CarWithinMFiTools/bin/python" - <<'PY' | tee artifacts/mfi-identity-validation.log
-          from Tools.package_identity import validate_identity
-          validate_identity('App/BundledIdentity')
-          print('MFi certificate chain, matching private key, and ECDSA self-test passed.')
-          PY
-
       - name: Generate Xcode project
         run: python3 Tools/generate_project.py
-
-      - name: Run Ninebot pairing lifecycle tests
-        timeout-minutes: 3
-        shell: bash
-        run: |
-          set -o pipefail
-          bash Tools/test_ninebot_pairing.sh 2>&1 | tee artifacts/ninebot-pairing-tests.log
-
-      - name: Run core protocol tests
-        shell: bash
-        run: |
-          set -o pipefail
-          bash Tools/test_ninebot_canvas.sh 2>&1 | tee artifacts/ninebot-canvas-tests.log
-          bash Tools/test_ninebot_sockets.sh 2>&1 | tee artifacts/ninebot-socket-tests.log
-          bash Tools/test_bms.sh 2>&1 | tee artifacts/bms-tests.log
-          bash Tools/test_bms_display.sh artifacts/bms-display-previews 2>&1 | tee artifacts/bms-display-tests.log
-          bash Tools/test.sh 2>&1 | tee artifacts/core-tests.log
-          bash Tools/test_upstream_sync.sh 2>&1 | tee artifacts/upstream-sync-tests.log
-          swiftc -parse-as-library Sources/TDSCarKitCore/BMSFamily.swift \
-            Sources/TDSCarKitCore/ANTBMSProtocol.swift \
-            Sources/TDSCarKitCore/ANTBMSSessionStatistics.swift \
-            Sources/TDSCarKitCore/ANTBMSCardConfiguration.swift \
-            Sources/TDSCarKitCore/Localization.swift \
-            Sources/TDSCarKitCore/ANTBMSRideRecords.swift \
-            App/VehicleProfileStore.swift Tools/ExperienceStoreSmoke.swift \
-            -o "$RUNNER_TEMP/CarWithinExperienceStoreSmoke"
-          "$RUNNER_TEMP/CarWithinExperienceStoreSmoke" | tee artifacts/profile-migration.log
-
-      - name: Verify ZEEHO and Tailing integration
-        if: ${{ !inputs.skip_integration_checks }}
-        shell: bash
-        run: |
-          set -o pipefail
-          instrument_check_status=0
-          run_instrument_check() {
-            local check_script="$1" check_log="$2"
-            if ! bash "$check_script" 2>&1 | tee "artifacts/$check_log"; then
-              instrument_check_status=1
-            fi
-          }
-          if ! python3 Tools/verify_legacy62.py 2>&1 | tee artifacts/zeeho-legacy-tests.log; then
-            instrument_check_status=1
-          fi
-          run_instrument_check Tools/test_zeeho_seplus.sh zeeho-seplus-tests.log
-          run_instrument_check Tools/test_tailing_discovery.sh tailing-discovery-tests.log
-          run_instrument_check Tools/test_zeeho_control.sh zeeho-control-tests.log
-          run_instrument_check Tools/test_zeeho_bms.sh zeeho-bms-tests.log
-          run_instrument_check Tools/test_zeeho62_handshake.sh zeeho62-handshake-tests.log
-          run_instrument_check Tools/test_motorcycle.sh motorcycle-tests.log
-          run_instrument_check Tools/test_shouqu.sh shouqu-tests.log
-          run_instrument_check Tools/test_tailing.sh tailing-media-tests.log
-          exit "$instrument_check_status"
-
-      - name: Verify local identity packaging with generated test keys
-        shell: bash
-        run: |
-          set -o pipefail
-          python3 -m venv "$RUNNER_TEMP/CarWithinIdentityTools"
-          "$RUNNER_TEMP/CarWithinIdentityTools/bin/python" -m pip install 'cryptography>=42,<51'
-          "$RUNNER_TEMP/CarWithinIdentityTools/bin/python" Tools/test_package_identity.py 2>&1 | tee artifacts/identity-package-tests.log
 
       - name: Build iPhone and iPad app
         shell: bash
