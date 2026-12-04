@@ -55,6 +55,7 @@ struct ReceiverConfiguration {
     var eylinkProfile: EylinkProfile?
     var ninebotAddress: String?
     var ninebotMode: NinebotOutput.Mode = .fiveInch
+    var ninebotRepeatIdleMap = false
     var tailingAddress: String?
     var zxmotoAddress: String?
     var zxmotoPort: UInt16 = 11111

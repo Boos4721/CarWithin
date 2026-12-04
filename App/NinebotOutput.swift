@@ -31,11 +31,13 @@ final class NinebotOutput {
 
     deinit { stop() }
 
-    func start(localAddress: String, targetAddress: String, mode: Mode, onState: @escaping (String) -> Void, onPhase: @escaping (InstrumentChannelPhase) -> Void,
+    func start(localAddress: String, targetAddress: String, mode: Mode, repeatIdleMap: Bool = false,
+               onState: @escaping (String) -> Void, onPhase: @escaping (InstrumentChannelPhase) -> Void,
                onLog: @escaping (String) -> Void, requestKeyframe: @escaping () -> Void,
                onPrepared: @escaping (Result<Void, Error>) -> Void) {
         stop()
-        let next = Session(queue: queue, mode: mode, onState: onState, onPhase: onPhase, onLog: onLog, requestKeyframe: requestKeyframe)
+        let next = Session(queue: queue, mode: mode, repeatIdleMap: repeatIdleMap,
+                           onState: onState, onPhase: onPhase, onLog: onLog, requestKeyframe: requestKeyframe)
         session = next
         let overlay = bmsImage, configuration = bmsConfiguration
         queue.async {
@@ -59,6 +61,7 @@ final class NinebotOutput {
     private final class Session: @unchecked Sendable {
         let queue: DispatchQueue
         let mode: Mode
+        private let repeatIdleMap: Bool
         var sevenInch: Bool { mode == .sevenInch }
         var usesJPEG: Bool { mode == .fourThreeInch }
         private var kcp: NinebotKCPVideo?
@@ -122,10 +125,12 @@ final class NinebotOutput {
             fresh = true
         }
 
-        init(queue: DispatchQueue, mode: Mode, onState: @escaping (String) -> Void, onPhase: @escaping (InstrumentChannelPhase) -> Void, onLog: @escaping (String) -> Void,
+        init(queue: DispatchQueue, mode: Mode, repeatIdleMap: Bool, onState: @escaping (String) -> Void,
+             onPhase: @escaping (InstrumentChannelPhase) -> Void, onLog: @escaping (String) -> Void,
              requestKeyframe: @escaping () -> Void) {
             self.queue = queue
             self.mode = mode
+            self.repeatIdleMap = mode == .fiveInch && repeatIdleMap
             if mode == .fourThreeInch { counter = .max }
             self.onState = onState
             self.onPhase = onPhase
@@ -339,14 +344,16 @@ final class NinebotOutput {
                     }
                     guard kcp.canAcceptFrame, now >= nextVideoFrame else { return }
                 }
-                guard let latest, fresh || now - lastFrame >= 0.5 else { return }
+                let repeatForMap = repeatIdleMap && now - (lastReply ?? -.infinity) < 4
+                guard let latest, fresh || now - lastFrame >= (repeatForMap ? 0.2 : 0.5) else { return }
+                let idleKeyframe = repeatForMap && !fresh
                 if sevenInch {
                     let interval = 1 / Double(NinebotOutput.sevenInchFormat.fps)
                     nextVideoFrame = max(nextVideoFrame, now - interval / 2) + interval
                 }
                 lastFrame = now
                 fresh = false
-                guard let frame = encode(latest, at: now) else { return }
+                guard let frame = encode(latest, at: now, forceKeyframe: idleKeyframe) else { return }
                 let timestamp = UInt32(truncatingIfNeeded: Int64(now * 1_000))
                 let packets = packetizer.packets(for: frame.data, timestampMilliseconds: timestamp,
                                                 isKeyframe: frame.isKeyframe, repeatKeyframe: false)
@@ -448,7 +455,7 @@ final class NinebotOutput {
 
         private static var unixMilliseconds: UInt64 { UInt64(Date().timeIntervalSince1970 * 1_000) }
 
-        private func encode(_ image: CVPixelBuffer, at now: Double) -> H264EncodedFrame? {
+        private func encode(_ image: CVPixelBuffer, at now: Double, forceKeyframe: Bool = false) -> H264EncodedFrame? {
             do {
                 if encoder == nil {
                     guard now - lastCodecFailure >= 0.5 else { return nil }
@@ -463,7 +470,7 @@ final class NinebotOutput {
                 guard let encoder else { return nil }
                 let format = sevenInch ? NinebotOutput.sevenInchFormat : (NinebotOutput.width, NinebotOutput.height, NinebotOutput.fps)
                 try encoder.encode(try canvas.fittedImage(image, width: format.0, height: format.1), presentationTime: CMTime(seconds: now, preferredTimescale: 1_000_000),
-                                   forceKeyframe: now - lastKeyframe >= 0.5)
+                                   forceKeyframe: forceKeyframe || now - lastKeyframe >= 0.5)
                 encoder.complete()
                 let result = lock.withLock {
                     defer { encoded = nil }

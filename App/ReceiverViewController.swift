@@ -294,6 +294,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private let ninebotStatus = StatusLabel()
     private let ninebotAddressField = UITextField()
     private let ninebot43AddressField = UITextField()
+    private let ninebotRepeatIdleMapSwitch = UISwitch()
     private var activeNinebotAddressField: UITextField { outputMode == .ninebot43 ? ninebot43AddressField : ninebotAddressField }
     private var ninebotInstructions: String {
         if ninebotVehicle.garage.selected != nil {
@@ -1951,6 +1952,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         if let mode = outputMode.ninebotMode {
             config.ninebotAddress = (activeNinebotAddressField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             config.ninebotMode = mode
+            config.ninebotRepeatIdleMap = ninebotRepeatIdleMapSwitch.isOn
         }
         if outputMode.usesInstrumentWiFi {
             let screen = view.window?.screen ?? UIScreen.main
@@ -3058,6 +3060,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         cfmotoAddressField.isEnabled = value
         ninebotAddressField.isEnabled = value
         ninebot43AddressField.isEnabled = value
+        ninebotRepeatIdleMapSwitch.isEnabled = value
         refreshNinebotQuickRePairButton()
         tailingAddressField.isEnabled = value
         zxmotoAddressField.isEnabled = value
@@ -3386,6 +3389,8 @@ extension ReceiverViewController {
         ninebot43AddressField.text = defaults.string(forKey: "ninebot43Address") ?? "192.168.169.1"
         ninebot43AddressField.keyboardType = .decimalPad
         ninebot43AddressField.addTarget(self, action: #selector(saveHeadUnitOutput), for: .editingDidEnd)
+        ninebotRepeatIdleMapSwitch.isOn = defaults.bool(forKey: "ninebotRepeatIdleMap")
+        ninebotRepeatIdleMapSwitch.addTarget(self, action: #selector(saveHeadUnitOutput), for: .valueChanged)
         tailingAddressField.text = defaults.string(forKey: "tailingAddress") ?? "192.168.1.1"
         tailingAddressField.keyboardType = .decimalPad
         tailingAddressField.addTarget(self, action: #selector(saveHeadUnitOutput), for: .editingDidEnd)
@@ -3442,6 +3447,7 @@ extension ReceiverViewController {
         UserDefaults.standard.set(cfmotoAddressField.text ?? "", forKey: "cfmotoAddress")
         UserDefaults.standard.set(ninebotAddressField.text ?? "", forKey: "ninebotAddress")
         UserDefaults.standard.set(ninebot43AddressField.text ?? "", forKey: "ninebot43Address")
+        UserDefaults.standard.set(ninebotRepeatIdleMapSwitch.isOn, forKey: "ninebotRepeatIdleMap")
         UserDefaults.standard.set(tailingAddressField.text ?? "", forKey: "tailingAddress")
         refreshVideoOutputSummary()
     }
@@ -5605,14 +5611,19 @@ extension ReceiverViewController {
                     .field(CWL("仪表 IP 地址"), cfmotoAddressField, placeholder: "留空尝试 .1"), .note(cfmotoStatus)
                 ] + instrumentQRRows())]
             case .ninebot, .ninebotSeven, .ninebot43:
-                var sections = [SettingsSection(headUnitOutput.selectedTitle, footer: outputMode == .ninebot ? ninebotInstructions : "\(ninebotInstructions) 切换 App 前请打开「锁屏与后台继续运行」。", [
+                var rows: [SettingsRow] = [
                     .control("打开 App 自动连接", ninebotAutoConnectSwitch),
                     .action("连接并启动 CarPlay", icon: ("wifi", .systemBlue)) { [unowned self] in
                         self.joinSelectedWiFi(startCarPlay: true)
                     },
                     .field("仪表 IP 地址", activeNinebotAddressField, placeholder: outputMode == .ninebot43 ? "192.168.169.1" : "192.168.1.1"),
                     .note(ninebotStatus)
-                ])]
+                ]
+                if outputMode == .ninebot {
+                    rows.append(.control("地图交替时加快静止画面重发", ninebotRepeatIdleMapSwitch))
+                }
+                var sections = [SettingsSection(headUnitOutput.selectedTitle,
+                    footer: outputMode == .ninebot ? ninebotInstructions : "\(ninebotInstructions) 切换 App 前请打开「锁屏与后台继续运行」。", rows)]
                 if supportsCurrentWiFiStartup {
                     sections.append(SettingsSection(footer: "已有密码时始终优先发送已保存的 Wi-Fi 配置，不等待免密码实验。只有未填密码且已确认连上所选仪表网络时才尝试省略配置；12 秒未连接会提示补全密码。", [
                         .control("无密码时尝试当前 Wi-Fi（实验）", ninebotCurrentWiFiSwitch)

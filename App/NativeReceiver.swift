@@ -254,6 +254,7 @@ final class NativeReceiver {
             if let target = configuration.ninebotAddress {
                 let generation = self.generation
                 self.ninebot.start(localAddress: configuration.address, targetAddress: target, mode: configuration.ninebotMode,
+                    repeatIdleMap: configuration.ninebotRepeatIdleMap,
                     onState: { [weak self] in self?.onNinebotState?($0) },
                     onPhase: { [weak self] in self?.onNinebotPhase?($0) },
                     onLog: { [weak self] in self?.log($0) },
