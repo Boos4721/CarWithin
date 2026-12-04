@@ -86,6 +86,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private var canDetectWiFiName: Bool { (Bundle.main.object(forInfoDictionaryKey: "TDSWiFiNameDetection") as? String) == "YES" }
     /// The settings sheet while it is shown.
     private weak var settingsNavigation: UINavigationController?
+    private weak var rootSettingsController: SettingsPageController?
+    private var shortcutsLinkController: UIViewController?
     private let transportProbeButton = UIButton(type: .system)
     private let orientationControl = ChoiceMenu(items: [CWL("横屏"), CWL("竖屏")])
     private let wifiPathMonitor = NWPathMonitor(requiredInterfaceType: .wifi)
@@ -286,7 +288,9 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         ninebotPlayPauseLastEventAt = nil
         ninebotPlayPauseRepeatCount = 0
         let held = startedAt.flatMap { start in endedAt.map { $0 - start >= 0.55 } } ?? false
-        receiver.press(held && repeats >= 2 ? .back : .select)
+        if held && repeats >= 2 { receiver.press(.siri) }
+        else if repeats >= 1 { receiver.press(.home) }
+        else { receiver.press(.select) }
     }
 
     private func updateZeehoStatus(_ message: String) {
@@ -1933,15 +1937,26 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     }
     #if !targetEnvironment(macCatalyst)
     @available(iOS 16.0, *)
-    private func makeShortcutsLink() -> UIView? {
+    private func makeShortcutsLink(parent: UIViewController) -> UIView? {
+        if let host = shortcutsLinkController {
+            if host.parent !== parent {
+                host.willMove(toParent: nil)
+                host.view.removeFromSuperview()
+                host.removeFromParent()
+                parent.addChild(host)
+                host.didMove(toParent: parent)
+            }
+            return host.view
+        }
         let host = UIHostingController(rootView: ShortcutsLink(action: {}).shortcutsLinkStyle(.dark))
-        addChild(host)
         host.view.backgroundColor = .clear
-        host.didMove(toParent: self)
+        parent.addChild(host)
+        host.didMove(toParent: parent)
+        shortcutsLinkController = host
         return host.view
     }
     #else
-    private func makeShortcutsLink() -> UIView? { nil }
+    private func makeShortcutsLink(parent: UIViewController) -> UIView? { nil }
     #endif
     @objc private func startPictureInPicture() {
         if !pictureInPicture.start() { statusLabel.text = CWL("暂时无法开启画中画") }
@@ -3959,7 +3974,7 @@ extension ReceiverViewController {
     // MARK: Root
 
     fileprivate func rootSettingsPage() -> SettingsPageController {
-        page("设置") { [unowned self] in
+        let settingsPage = page("设置") { [unowned self] in
             var sections = [SettingsSection("日常使用", [
                 .page("车辆与连接", icon: ("scooter", .systemBlue), detail: { [unowned self] in self.currentVehicleName }) { [unowned self] in self.connectionSettingsPage() },
                 .page("画面与显示", icon: ("rectangle.on.rectangle", .systemIndigo)) { [unowned self] in self.visualSettingsPage() },
@@ -3968,7 +3983,7 @@ extension ReceiverViewController {
                 }) { [unowned self] in self.bmsPage() },
                 .page("声音与后台", icon: ("speaker.wave.2.fill", .systemOrange)) { [unowned self] in self.audioBackgroundPage() }
             ])]
-            if #available(iOS 16.0, *), let shortcutsLink = self.makeShortcutsLink() {
+            if #available(iOS 16.0, *), let shortcutsLink = self.rootSettingsController.flatMap({ self.makeShortcutsLink(parent: $0) }) {
                 sections.append(SettingsSection("快捷指令", footer: "添加 CarWithin 快捷指令后，可从 Siri、快捷指令或个人自动化启动与停止本机 CarPlay。蓝牙连接自动化需要在快捷指令中自行选择车辆。", [
                     .view(shortcutsLink)
                 ]))
@@ -3990,6 +4005,8 @@ extension ReceiverViewController {
             ])]
             return sections
         }
+        rootSettingsController = settingsPage
+        return settingsPage
     }
 
     private func connectionSettingsPage() -> SettingsPageController {
