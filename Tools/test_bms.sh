@@ -13,7 +13,7 @@ cp "$project_root/Sources/TDSCarKitCore/Localization.swift" "$bms_test_dir/Sourc
 cp "$project_root/Sources/TDSCarKitCore/ANTBMSRideRecords.swift" "$bms_test_dir/Sources/TDSCarKitCore/"
 cp "$project_root/Tests/TDSCarKitCoreTests/ANTBMSRideRecordTests.swift" "$bms_test_dir/Tests/TDSCarKitCoreTests/"
 cp -R "$project_root/Sources/CTDSCarKitCrypto" "$bms_test_dir/Sources/"
-for name in BMSFamily BMSFieldCapabilities BMSExperience BMSOverviewPresentation BMSReadOnlyProtocol BMSJBDJK BMSYanYang BMSOtherBoards BMSLuXing BMSDL BMSXiaohaAdvertisement; do
+for name in BMSFamily BMSFieldCapabilities BMSExperience BMSOverviewPresentation BMSReadOnlyProtocol BMSJBDJK BMSYanYang BMSOtherBoards BMSLanbao BMSLuXing BMSDL BMSXiaohaAdvertisement; do
     cp "$project_root/Sources/TDSCarKitCore/$name.swift" "$bms_test_dir/Sources/TDSCarKitCore/"
 done
 cp "$project_root/Tests/TDSCarKitCoreTests/BMSXiaohaTests.swift" "$bms_test_dir/Tests/TDSCarKitCoreTests/"
