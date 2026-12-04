@@ -8,14 +8,12 @@ Requirements:
 - The MFi files in `App/BundledIdentity/`
 - A Codemagic API token from Account settings → API token
 
-Set the token in your shell, then run:
+Run interactively; the CLI prompts for the token without echoing it:
 
 ```sh
-export CM_API_TOKEN='your-codemagic-api-token'
 python3 Tools/codemagic_mfi.py
-unset CM_API_TOKEN
 ```
 
-The token is read only from the environment. The command validates the certificate chain and matching private key locally before uploading. You can override the app id, group name, or identity directory with `--app-id`, `--group`, or `--identity-directory`.
+The token can also be supplied through `CM_API_TOKEN`. The command validates the certificate chain and matching private key locally before uploading. You can override the app id, group name, or identity directory with `--app-id`, `--group`, or `--identity-directory`.
 
 Codemagic secure variables cannot be read back through the API. The CLI therefore reports only which variable names were created or updated.

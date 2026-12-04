@@ -3,6 +3,7 @@
 
 import argparse
 import base64
+import getpass
 import json
 import os
 from pathlib import Path
@@ -142,8 +143,10 @@ def main():
     args = parser.parse_args()
 
     token = os.environ.get("CM_API_TOKEN")
+    if not token and sys.stdin.isatty():
+        token = getpass.getpass("Codemagic API token: ")
     if not token:
-        parser.error("Set CM_API_TOKEN to your Codemagic Account Settings API token")
+        parser.error("Set CM_API_TOKEN or run interactively to enter your Codemagic API token")
 
     try:
         values = identity_values(args.identity_directory)
