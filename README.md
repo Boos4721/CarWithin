@@ -14,6 +14,7 @@ CarWithin 在同一台 iPhone 上启动、显示和触控本机 CarPlay。你可
 
 - [从 GitHub Releases 下载](https://github.com/xmz28/CarWithin/releases/tag/v1.0.9)。当前版本为 **1.0.9（构建 21）**。
 - 下载 `CarWithin-1.0.9-unsigned.ipa`，用支持 IPA 的侧载工具按自己的签名方式签名并安装。按设备提示完成开发者信任或开启开发者模式。
+- CI 构建产物另有 `CarWithin-trollstore-ios16.ipa`，可用 TrollStore 安装；TrollStore 官方支持范围包括 iOS 16.0–16.6.1 和 16.7 RC（20H18），其他 16.7 正式版本不支持 TrollStore。设备需先能安装并运行 TrollStore。
 - 最低安装目标为 iOS/iPadOS 16.0，arm64；iOS 15 不支持安装。安装目标降低不等于所有旧系统均已实测，iOS 16.x 的本机 CarPlay、声音和后台行为仍需对应设备验证。实际可用性取决于设备、系统版本和签名方式。CarWithin 使用 iOS 私有接口，系统升级后可能需要重新验证。
 
 ### Android
