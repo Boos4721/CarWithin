@@ -132,6 +132,9 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private var reportedScreen: CarScreen?
     private var primaryViewer: UUID?
     private var screenAdaptation: DispatchWorkItem?
+    private var pendingNinebotPlayPause: DispatchWorkItem?
+    private var ninebotPlayPauseStartedAt: TimeInterval?
+    private var ninebotPlayPauseRepeatCount = 0
     /// Automatic restarts for lighter settings in this connection; at most two.
     private var autoRestarts = 0
     /// 0 = normal, 1 = 30 FPS, 2 = also at most 720p. Raised by CWL("自动重启") when a browser keeps hitching.
@@ -236,6 +239,51 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         if isZeehoAE2 { return zeehoAE2AddressField }
         return zeehoAddressField
     }
+    private func handleNinebotHandlebarKey(_ key: NinebotMediaKey) {
+        guard running, outputMode.ninebotMode != nil else { return }
+        if key == .playPause {
+            let now = ProcessInfo.processInfo.systemUptime
+            if let startedAt = ninebotPlayPauseStartedAt {
+                ninebotPlayPauseRepeatCount += 1
+                if ninebotPlayPauseRepeatCount >= 2, now - startedAt >= 0.55 {
+                    pendingNinebotPlayPause?.cancel()
+                    pendingNinebotPlayPause = nil
+                    ninebotPlayPauseStartedAt = nil
+                    ninebotPlayPauseRepeatCount = 0
+                    receiver.press(.back)
+                }
+                return
+            }
+            ninebotPlayPauseStartedAt = now
+            ninebotPlayPauseRepeatCount = 0
+            let task = DispatchWorkItem { [weak self] in
+                guard let self, self.ninebotPlayPauseStartedAt == now else { return }
+                self.ninebotPlayPauseStartedAt = nil
+                self.ninebotPlayPauseRepeatCount = 0
+                self.pendingNinebotPlayPause = nil
+                self.receiver.press(.select)
+            }
+            pendingNinebotPlayPause = task
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.55, execute: task)
+            return
+        }
+        let pendingTap = ninebotPlayPauseStartedAt != nil
+        pendingNinebotPlayPause?.cancel()
+        pendingNinebotPlayPause = nil
+        ninebotPlayPauseStartedAt = nil
+        ninebotPlayPauseRepeatCount = 0
+        if pendingTap { receiver.press(.select) }
+        let control: CarPlayControl
+        switch key {
+        case .playPause: return
+        case .previous: control = .knobPrevious
+        case .next: control = .knobNext
+        case .volumeUp: control = .volumeUp
+        case .volumeDown: control = .volumeDown
+        }
+        receiver.press(control)
+    }
+
     private func updateZeehoStatus(_ message: String) {
         zeehoStatus.text = message
         zeehoCardStatus.text = message
@@ -882,16 +930,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             self?.log("九号车辆：" + message)
         }
         ninebotVehicle.onHandlebarControl = { [weak self] key in
-            guard let self, self.running, self.outputMode.ninebotMode != nil else { return }
-            let control: CarPlayControl
-            switch key {
-            case .playPause: control = .select
-            case .previous: control = .knobPrevious
-            case .next: control = .knobNext
-            case .volumeUp: control = .volumeUp
-            case .volumeDown: control = .volumeDown
-            }
-            self.receiver.press(control)
+            DispatchQueue.main.async { self?.handleNinebotHandlebarKey(key) }
         }
         ninebotVehicle.onSelectionChanged = { [weak self] in self?.saveActiveVehicleProfile() }
         ninebotVehicleObservation = ninebotVehicle.$status.combineLatest(ninebotVehicle.$garage, ninebotVehicle.$phase, ninebotVehicle.$readyForButtonPress)
