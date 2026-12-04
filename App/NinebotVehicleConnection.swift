@@ -55,7 +55,7 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
     var onLog: ((String) -> Void)?
     var onSelectionChanged: (() -> Void)?
     var onNavigationConfirmed: (() -> Void)?
-    var onHandlebarControl: ((CarPlayControl) -> Void)?
+    var onHandlebarControl: ((NinebotMediaKey) -> Void)?
 
     /// Includes the short hotspot bring-up period after the navigation ACK.
     var isPreparingProjection: Bool { purpose == .projection && wantsSession && !disconnecting }
@@ -94,7 +94,6 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
     private static let writeID = CBUUID(string: "6E400002-B5A3-F393-E0A9-E50E24DCCA9E")
     private static let notifyID = CBUUID(string: "6E400003-B5A3-F393-E0A9-E50E24DCCA9E")
     private static let garageKey = "ninebot.vehicle.selection"
-    private static let mediaKeysKey = "ninebot.handlebar.media-keys"
     private static let mediaKeysKey = "ninebot.handlebar.media-keys"
 
     private var central: CBCentralManager!
@@ -145,7 +144,6 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
     private var endingAfterExitReply = false
     private var endingAfterStopWrite = false
     private var stopWriteSubmitted = false
-    private var mediaRefreshTask: Task<Void, Never>?
     private var mediaRefreshTask: Task<Void, Never>?
 
     init(defaults: UserDefaults = .standard) {
@@ -620,15 +618,7 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
         guard frame.src == 0x04 else { return }
         if VehicleNavigationPolicy.permitsIncomingMediaKey(frame, authenticated: authenticated,
                                                             wantsNavigation: purpose == .projection && wantsSession) {
-            let control: CarPlayControl?
-            switch frame.payload[0] {
-            case 0x01: control = .playPause
-            case 0x02: control = .previous
-            case 0x03: control = .next
-            case 0x04: control = .volumeUp
-            case 0x05: control = .volumeDown
-            default: control = nil
-            }
+            let control = NinebotMediaKey(rawValue: frame.payload[0])
             do { try send(command: 0x90, destination: 0x04, index: 0, payload: Data([0, 0])) }
             catch { logBLE("按键 ACK 发送失败：\(error.localizedDescription)") }
             if let control { onHandlebarControl?(control) }

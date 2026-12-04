@@ -880,8 +880,16 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         ninebotVehicle.onLog = { [weak self] message in
             self?.log("九号车辆：" + message)
         }
-        ninebotVehicle.onHandlebarControl = { [weak self] control in
+        ninebotVehicle.onHandlebarControl = { [weak self] key in
             guard let self, self.running, self.outputMode == .ninebot43 else { return }
+            let control: CarPlayControl
+            switch key {
+            case .playPause: control = .playPause
+            case .previous: control = .previous
+            case .next: control = .next
+            case .volumeUp: control = .volumeUp
+            case .volumeDown: control = .volumeDown
+            }
             self.receiver.press(control)
         }
         ninebotVehicle.onSelectionChanged = { [weak self] in self?.saveActiveVehicleProfile() }
