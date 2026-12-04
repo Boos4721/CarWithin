@@ -13,8 +13,8 @@ CarWithin runs CarPlay on the same iPhone that generates its interface. Use CarP
 ### iPhone / iPad
 
 - [Download from GitHub Releases](https://github.com/xmz28/CarWithin/releases/tag/v1.0.9). The current version is **1.0.9 (build 21)**.
-- Download `CarWithin-1.0.9-unsigned.ipa` and sign and install it with an IPA sideloading tool using your own signing setup. Follow any iOS prompts for developer trust or Developer Mode.
-- CI builds also provide `CarWithin-trollstore-ios16.ipa` for TrollStore. TrollStore supports iOS 16.0–16.6.1 and iOS 16.7 RC (20H18); other iOS 16.7 releases are not supported. Your device must already be able to install and run TrollStore.
+- CI provides `CarWithin-ios16-unsigned.ipa` for certificate sideloading. Import your own certificate and provisioning profile, then sign and install it.
+- CI also provides `CarWithin-trollstore-ios16.tipa` for TrollStore. TrollStore supports iOS 16.0–16.6.1 and iOS 16.7 RC (20H18); other iOS 16.7 releases are not supported. The TIPA does not bundle the private MFi identity; import an identity from an original IPA you are authorized to use in the app before starting CarPlay.
 - The minimum installation target is iOS/iPadOS 16.0 on arm64; iOS 15 is not supported. Same-device CarPlay, audio, and background behavior still need testing on iOS 16.x hardware. CarWithin uses private iOS interfaces. Compatibility depends on the device, OS version, and signing setup, and OS updates can affect it.
 
 ### Android

@@ -118,9 +118,9 @@ jobs:
           ditto "$app_path" "$package_root/Payload/TDSCarKit.app"
           (
             cd "$package_root"
-            ditto -c -k --keepParent Payload "$GITHUB_WORKSPACE/artifacts/CarWithin-ninebot-ant-bms-unsigned.ipa"
+            ditto -c -k --keepParent Payload "$GITHUB_WORKSPACE/artifacts/CarWithin-ios16-unsigned.ipa"
           )
-          shasum -a 256 artifacts/CarWithin-ninebot-ant-bms-unsigned.ipa > artifacts/SHA256SUMS.txt
+          shasum -a 256 artifacts/CarWithin-ios16-unsigned.ipa > artifacts/SHA256SUMS.txt
           git rev-parse HEAD > artifacts/source-commit.txt
           cp App/TDSCarKit.entitlements artifacts/required-entitlements.plist
           cp Tools/package_identity.py artifacts/
@@ -131,7 +131,7 @@ jobs:
             'Wi-Fi features require Hotspot Configuration and Access WiFi Information signing capabilities.' \
             > artifacts/INSTALL.txt
 
-      - name: Package TrollStore IPA for supported iOS 16 devices
+      - name: Package TrollStore TIPA for supported iOS 16 devices
         shell: bash
         run: |
           set -euo pipefail
@@ -144,14 +144,14 @@ jobs:
           ldid -S"$GITHUB_WORKSPACE/App/TDSCarKit.entitlements" "$package_root/Payload/TDSCarKit.app/$executable"
           (
             cd "$package_root"
-            ditto -c -k --keepParent Payload "$GITHUB_WORKSPACE/artifacts/CarWithin-trollstore-ios16.ipa"
+            ditto -c -k --keepParent Payload "$GITHUB_WORKSPACE/artifacts/CarWithin-trollstore-ios16.tipa"
           )
-          shasum -a 256 artifacts/CarWithin-trollstore-ios16.ipa >> artifacts/SHA256SUMS.txt
+          shasum -a 256 artifacts/CarWithin-trollstore-ios16.tipa >> artifacts/SHA256SUMS.txt
           printf '%s\n' \
-            'TrollStore IPA with the project Wi-Fi entitlements fakesigned into the app executable.' \
+            'TrollStore TIPA with the project Wi-Fi entitlements fakesigned into the app executable.' \
             'Install only with TrollStore on a supported device/firmware. TrollStore supports iOS 16.0–16.6.1 and iOS 16.7 RC (20H18); other iOS 16.7 builds are not supported by TrollStore.' \
             'The app minimum OS is iOS 16.0. Same-device CarPlay and background behavior still need device testing.' \
-            'This IPA has NO bundled MFi identity. Installing it does not add one.' \
+            'No MFi identity is bundled because it contains a private credential. Import your own identity from a working original IPA in the app before starting CarPlay.' \
             > artifacts/TROLLSTORE-INSTALL.txt
 
       - name: Upload IPA and build logs
