@@ -881,7 +881,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             self?.log("九号车辆：" + message)
         }
         ninebotVehicle.onHandlebarControl = { [weak self] key in
-            guard let self, self.running, self.outputMode == .ninebot43 else { return }
+            guard let self, self.running, self.outputMode.ninebotMode != nil else { return }
             let control: CarPlayControl
             switch key {
             case .playPause: control = .playPause
