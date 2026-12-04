@@ -34,7 +34,7 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
 
     var onLog: ((String) -> Void)?
     var onNavigationConfirmed: (() -> Void)?
-    var onHandlebarControl: ((CarPlayControl) -> Void)?
+    var onHandlebarControl: ((NinebotMediaKey) -> Void)?
 
     var canBeginPairing: Bool {
         purpose == .pairing && phase == .needsPairing && peripheral?.state == .connected
@@ -530,18 +530,10 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
         guard frame.src == 0x04 else { return }
         if VehicleNavigationPolicy.permitsIncomingMediaKey(frame, authenticated: authenticated,
                                                             wantsNavigation: purpose == .projection && wantsSession) {
-            let control: CarPlayControl?
-            switch frame.payload[0] {
-            case 0x01: control = .playPause
-            case 0x02: control = .previous
-            case 0x03: control = .next
-            case 0x04: control = .volumeUp
-            case 0x05: control = .volumeDown
-            default: control = nil
-            }
+            let key = NinebotMediaKey(rawValue: frame.payload[0])
             do { try send(command: 0x90, destination: 0x04, index: 0, payload: Data([0, 0])) }
             catch { logBLE("按键 ACK 发送失败：\(error.localizedDescription)") }
-            if let control { onHandlebarControl?(control) }
+            if let key { onHandlebarControl?(key) }
             return
         }
         do {

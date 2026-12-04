@@ -1999,9 +1999,17 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                   self.running, self.outputMode == .ninebot43 else { return }
             self.receiver.ninebotNavigationConfirmed()
         }
-        ninebotVehicle.onHandlebarControl = { [weak self, weak ninebotVehicle] control in
+        ninebotVehicle.onHandlebarControl = { [weak self, weak ninebotVehicle] key in
             guard let self, let ninebotVehicle, self.ninebotVehicle === ninebotVehicle,
                   self.running, self.outputMode == .ninebot43 else { return }
+            let control: CarPlayControl
+            switch key {
+            case .playPause: control = .playPause
+            case .previous: control = .previous
+            case .next: control = .next
+            case .volumeUp: control = .volumeUp
+            case .volumeDown: control = .volumeDown
+            }
             self.receiver.press(control)
         }
         ninebotVehicleObservation = ninebotVehicle.$status

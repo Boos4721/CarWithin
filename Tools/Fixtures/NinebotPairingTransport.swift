@@ -7,7 +7,7 @@ import Combine
 protocol CBCentralManagerDelegate: AnyObject {}
 protocol CBPeripheralDelegate: AnyObject {}
 enum CBManagerState: Int { case unknown, resetting, unsupported, unauthorized, poweredOff, poweredOn }
-enum CBPeripheralState { case disconnected, connecting, connected, disconnecting }
+enum CBPeripheralState: Int { case disconnected, connecting, connected, disconnecting }
 enum CBCharacteristicWriteType { case withoutResponse }
 struct CBCharacteristicProperties: OptionSet {
     let rawValue: Int
@@ -87,11 +87,12 @@ final class V2Crypto {
     }
     static var records: [UUID: Record] = [:]
     static var generatedKeys = 0
+    init(profileSuffix: String = "") {}
     func load(for id: UUID) throws -> Record { Self.records[id] ?? Record() }
     func remove(for id: UUID) throws { Self.records.removeValue(forKey: id) }
-    func prepareCandidate(for id: UUID) throws -> Data {
+    func prepareCandidate(for id: UUID, forceNew: Bool = false) throws -> Data {
         var record = try load(for: id)
-        if let pending = record.pendingKey { return pending }
+        if !forceNew, let pending = record.pendingKey { return pending }
         Self.generatedKeys += 1
         let key = Data(repeating: UInt8(Self.generatedKeys), count: 32)
         record.pendingKey = key

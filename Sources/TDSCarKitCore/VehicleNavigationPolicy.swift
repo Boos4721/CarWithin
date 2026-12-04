@@ -1,5 +1,13 @@
 import Foundation
 
+enum NinebotMediaKey: UInt8 {
+    case playPause = 1
+    case previous = 2
+    case next = 3
+    case volumeUp = 4
+    case volumeDown = 5
+}
+
 enum VehicleNavigationPolicy {
     static func permits(_ frame: VehicleBLEFrame, pairing: Bool, authenticated: Bool, wantsNavigation: Bool) -> Bool {
         guard frame.src == 0x3e else { return false }
