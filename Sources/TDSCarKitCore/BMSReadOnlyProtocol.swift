@@ -9,6 +9,8 @@ public final class BMSReadOnlyProtocol {
     var ant = ANTBMSProtocol()
     private var antFormatIsKnown = false
     private var antLegacyProbeNext = false
+    var dalyProbeIndex = 0
+    var dalyProtocolLocked = false
     private var dl: BMSDLSession?
     var buffer: [UInt8] = []
     var pending: Int?
@@ -99,6 +101,8 @@ public final class BMSReadOnlyProtocol {
         error = "\(family.shortName) 读取超时"
         switch family {
         case .yadi: step = 0; page = [UInt8](repeating: 0, count: 124); drainUntil = now + 3
+        case .daly: if !dalyProtocolLocked { dalyProbeIndex = (dalyProbeIndex + 1) % 3 }
+        case .tianpower: step += 1
         case .yanyang:
             if yyLayout == 0 {
                 if command == 63 { yyProbe += 1 }
@@ -149,6 +153,13 @@ public final class BMSReadOnlyProtocol {
             }
         case .jikong:
             command = version == nil ? 0x97 : 0x96; bytes = Self.jkRequest(UInt8(command))
+        case .daly:
+            let requests = [Self.dalyD2Request, Self.daly81Request, Self.dalyA5Request]
+            command = dalyProbeIndex
+            bytes = Array(requests[dalyProbeIndex])
+        case .tianpower:
+            command = step % 3 == 2 ? 0x84 : 0x83
+            bytes = Array(command == 0x84 ? Self.tianPowerCapacityRequest : Self.tianPowerStatusRequest)
         case .yanyang:
             let count: Int
             if step == -1 { command = 0; count = 1 }
@@ -196,6 +207,13 @@ public final class BMSReadOnlyProtocol {
                   b.dropFirst(2).dropLast().reduce(UInt8(0), &+) == b.last else { return false }
             return b[2] == 0x15 && b[3] == 6 && b[4..<10].allSatisfy { (32...126).contains($0) }
                 || b[2] == 0x17 && b[3] == 0 || b[2] == 0x18 && b[3] == 6
+        case .daly:
+            return data == Self.dalyD2Request
+                || data == Self.daly81Request
+                || data == Self.dalyA5Request
+        case .tianpower:
+            return data == Self.tianPowerStatusRequest
+                || data == Self.tianPowerCapacityRequest
         case .jikong: return b.count == 20 && [0x96,0x97].contains(b[4]) && b == jkRequest(b[4])
         case .luxing:
             return Self.luxingBlocks.contains { block in
@@ -254,6 +272,8 @@ public final class BMSReadOnlyProtocol {
     func drain(now: Double) -> [ANTBMSReading] {
         switch family {
         case .jbd: return drainJBD(now)
+        case .daly: return drainDaly(now)
+        case .tianpower: return drainTianPower(now)
         case .jikong: return drainJK(now)
         case .yanyang: return drainYY(now)
         case .yadi: return drainYadi(now)
