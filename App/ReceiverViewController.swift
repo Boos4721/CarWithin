@@ -884,9 +884,9 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             guard let self, self.running, self.outputMode.ninebotMode != nil else { return }
             let control: CarPlayControl
             switch key {
-            case .playPause: control = .playPause
-            case .previous: control = .previous
-            case .next: control = .next
+            case .playPause: control = .select
+            case .previous: control = .knobPrevious
+            case .next: control = .knobNext
             case .volumeUp: control = .volumeUp
             case .volumeDown: control = .volumeDown
             }

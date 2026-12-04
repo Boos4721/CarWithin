@@ -70,7 +70,7 @@ struct NinebotVehiclePairingView: View {
                 set: { connection.setHandlebarMediaKeysEnabled($0) }
             ))
             .disabled(locked)
-            Text("启用后会向已配对车辆发送播放状态和曲目信息以激活按键上报。播放/暂停、切歌和音量键会发送到 CarPlay；仅适用于已验证的车型和固件。")
+            Text("启用后会向已配对车辆发送播放状态和曲目信息以激活按键上报。上一曲/下一曲用于移动 CarPlay 焦点，播放/暂停键用于选中当前按钮，音量键调节 CarPlay 音量。仅适用于已验证的车型和固件。")
                 .font(.footnote).foregroundStyle(.secondary)
         }
     }
