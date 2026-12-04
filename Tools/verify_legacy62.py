@@ -72,16 +72,16 @@ assert 'private let zeeho62 = Zeeho62Legacy.ZeehoOutput()' in native
 assert 'self.zeeho62.start(' in native and 'self.zeeho62.append(' in native and 'zeeho62.stop()' in native
 settings = (root / 'App/ReceiverViewController.swift').read_text(encoding='utf-8')
 cases = re.search(r'private enum HeadUnitOutput: Int \{.*?\bcase ([^\n]+)', settings, re.S).group(1)
-assert [name.strip() for name in cases.split(',')] == [
-    'browser', 'carLife', 'airPlay', 'tailing', 'ninebot', 'zeeho', 'ninebotSeven', 'ninebot43', 'zeehoFive'
-], 'original development IDs 0-8 changed'
-appended = re.search(r'case cfmoto5 = 10, cfmoto62 = 11([^\n]*)', settings).group(1)
-assert [name.strip() for name in appended.strip(', ').split(',')] == [
-    'cfmoto700MT', 'cfmoto800MT', 'cfmoto675SRR', 'benelliTRK', 'vogeDS800X', 'zontes368E',
-    'zontes368G', 'zontes703RR', 'qjSRT550', 'kove625X', 'moriniXCape1200', 'kove450Rally',
-    'kove800X', 'shouqu', 'zeehoAE4i', 'koveInstrument', 'zxmoto25', 'zxmoto26', 'ns150la', 'sundiroNS125LA'
+assert [name.strip() for name in cases.split(',')[:10]] == [
+    'browser', 'carLife', 'airPlay', 'tailing', 'ninebot', 'zeeho', 'ninebotSeven', 'ninebot43', 'zeehoSEPlus', 'zeehoAE2'
+], 'original development IDs 0-9 changed'
+# Raw values 10-31 are also implicit; keep their declaration order stable.
+assert [name.strip() for name in cases.split(',')[10:32]] == [
+    'cfmoto5', 'cfmoto62', 'cfmoto700MT', 'cfmoto800MT', 'cfmoto675SRR', 'benelliTRK',
+    'vogeDS800X', 'zontes368E', 'zontes368G', 'zontes703RR', 'qjSRT550', 'kove625X',
+    'moriniXCape1200', 'kove450Rally', 'kove800X', 'shouqu', 'zeehoAE4i', 'koveInstrument',
+    'zxmoto25', 'zxmoto26', 'ns150la', 'sundiroNS125LA'
 ], 'upstream profile IDs 10-31 changed'
-assert '.zeehoFive, .zeehoAE4i, .cfmoto5' in settings
-assert 'headUnitOutput.selectedSegmentIndex = output.menuIndex' in settings
+assert 'headUnitOutput.selectedSegmentIndex = HeadUnitOutput.menuOrder.firstIndex(of: restoredOutput)' in settings
 print('PASS: 6.2 baseline restored by approved upstream dimension/BMS/presentation adapters; original hashes and protocol preserved')
-print('PASS: development IDs 0-8 preserved, legacy AE2 9 migrates, upstream CFMOTO/motorcycle/AE4i IDs 10-31 preserved')
+print('PASS: development IDs 0-9 and upstream CFMOTO/motorcycle/AE4i IDs 10-31 preserved')
