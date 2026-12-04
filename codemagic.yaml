@@ -1,0 +1,88 @@
+workflows:
+  carwithin-ios-unsigned:
+    name: CarWithin iOS IPA and TrollStore TIPA
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    environment:
+      xcode: "16.4"
+      groups:
+        - carwithin-mfi-identity
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: codex/ninebot-ant-bms
+          include: true
+          source: true
+    scripts:
+      - name: Stage protected MFi identity
+        script: |
+          set -euo pipefail
+          : "${MFI_CERTIFICATE_P7B_BASE64:?Set MFI_CERTIFICATE_P7B_BASE64 in the carwithin-mfi-identity group}"
+          : "${MFI_LEAF_CER_BASE64:?Set MFI_LEAF_CER_BASE64 in the carwithin-mfi-identity group}"
+          : "${MFI_PRIVATE_X963_BASE64:?Set MFI_PRIVATE_X963_BASE64 in the carwithin-mfi-identity group}"
+          mkdir -p App/BundledIdentity
+          printf '%s' "$MFI_CERTIFICATE_P7B_BASE64" | base64 -D > App/BundledIdentity/certificate.p7b
+          printf '%s' "$MFI_LEAF_CER_BASE64" | base64 -D > App/BundledIdentity/leaf.cer
+          printf '%s' "$MFI_PRIVATE_X963_BASE64" | base64 -D > App/BundledIdentity/private.x963
+          python3 -m venv "$CM_BUILD_DIR/identity-tools"
+          "$CM_BUILD_DIR/identity-tools/bin/pip" install 'cryptography>=42,<51'
+          "$CM_BUILD_DIR/identity-tools/bin/python" - <<'PY'
+          from Tools.package_identity import validate_identity
+          files = validate_identity('App/BundledIdentity')
+          print('MFi identity certificate chain and private key validated.')
+          PY
+      - name: Generate Xcode project
+        script: python3 Tools/generate_project.py
+      - name: Build unsigned iOS app
+        script: |
+          set -o pipefail
+          mkdir -p artifacts
+          xcodebuild -project TDSCarKit.xcodeproj -scheme TDSCarKit \
+            -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$CM_BUILD_DIR/CarWithinBuild" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= \
+            build 2>&1 | tee artifacts/ios-build.log
+      - name: Package unsigned IPA and TrollStore TIPA
+        script: |
+          set -euo pipefail
+          app_path="$CM_BUILD_DIR/CarWithinBuild/Build/Products/Release-iphoneos/TDSCarKit.app"
+          test -d "$app_path"
+          mkdir -p artifacts "$CM_BUILD_DIR/CarWithinPackage/Payload" "$CM_BUILD_DIR/CarWithinTIPA/Payload"
+          ditto "$app_path" "$CM_BUILD_DIR/CarWithinPackage/Payload/TDSCarKit.app"
+          (
+            cd "$CM_BUILD_DIR/CarWithinPackage"
+            ditto -c -k --keepParent Payload "$CM_PROJECT_DIR/artifacts/CarWithin-ios16-mfi-unsigned.ipa"
+          )
+          brew install ldid
+          executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app_path/Info.plist")
+          ditto "$app_path" "$CM_BUILD_DIR/CarWithinTIPA/Payload/TDSCarKit.app"
+          ldid -S"$CM_PROJECT_DIR/App/TDSCarKit.entitlements" \
+            "$CM_BUILD_DIR/CarWithinTIPA/Payload/TDSCarKit.app/$executable"
+          (
+            cd "$CM_BUILD_DIR/CarWithinTIPA"
+            ditto -c -k --keepParent Payload "$CM_PROJECT_DIR/artifacts/CarWithin-trollstore-ios16.tipa"
+          )
+          cd "$CM_PROJECT_DIR"
+          shasum -a 256 artifacts/CarWithin-ios16-mfi-unsigned.ipa artifacts/CarWithin-trollstore-ios16.tipa > artifacts/SHA256SUMS.txt
+          git rev-parse HEAD > artifacts/source-commit.txt
+          cp App/TDSCarKit.entitlements artifacts/required-entitlements.plist
+          "$CM_BUILD_DIR/identity-tools/bin/python" Tools/package_identity.py \
+            artifacts/CarWithin-ios16-mfi-unsigned.ipa \
+            --identity-directory App/BundledIdentity \
+            --output "$CM_BUILD_DIR/verified-mfi-ipa.ipa" > artifacts/mfi-identity-validation.json
+          rm -f "$CM_BUILD_DIR/verified-mfi-ipa.ipa"
+          printf '%s\n' \
+            'Unsigned iOS build with the configured MFi identity bundled.' \
+            'Re-sign this IPA with your signing certificate before installation.' \
+            'Wi-Fi features require Hotspot Configuration and Access WiFi Information signing capabilities.' \
+            > artifacts/INSTALL.txt
+          printf '%s\n' \
+            'TrollStore TIPA with the project Wi-Fi entitlements fakesigned into the app executable.' \
+            'Install with TrollStore on a supported device and firmware.' \
+            'The configured MFi identity is bundled. Protect this TIPA as a private credential.' \
+            > artifacts/TROLLSTORE-INSTALL.txt
+          rm -rf App/BundledIdentity
+    artifacts:
+      - artifacts/**
