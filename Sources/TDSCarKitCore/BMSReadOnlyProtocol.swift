@@ -126,7 +126,7 @@ public final class BMSReadOnlyProtocol {
         let bytes: [UInt8]; let command: Int
         switch family {
         case .ant:
-            if antFormatIsKnown || !antLegacyProbeNext {
+            if !antLegacyProbeNext {
                 bytes = Array(ANTBMSProtocol.realtimeRequest); command = 1
             } else {
                 bytes = Array(ANTBMSProtocol.legacyRealtimeRequest); command = 0xdbdb
