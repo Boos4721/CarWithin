@@ -1999,6 +1999,11 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                   self.running, self.outputMode == .ninebot43 else { return }
             self.receiver.ninebotNavigationConfirmed()
         }
+        ninebotVehicle.onHandlebarControl = { [weak self, weak ninebotVehicle] control in
+            guard let self, let ninebotVehicle, self.ninebotVehicle === ninebotVehicle,
+                  self.running, self.outputMode == .ninebot43 else { return }
+            self.receiver.press(control)
+        }
         ninebotVehicleObservation = ninebotVehicle.$status
             .combineLatest(ninebotVehicle.$garage, ninebotVehicle.$phase, ninebotVehicle.$readyForButtonPress)
             .sink { [weak self] status, garage, _, readyForButton in
