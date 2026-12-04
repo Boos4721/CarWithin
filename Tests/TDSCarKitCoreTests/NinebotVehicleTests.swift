@@ -71,6 +71,31 @@ final class NinebotVehicleTests: XCTestCase {
         XCTAssertFalse(VehicleNavigationPolicy.permits(theme, pairing: false, authenticated: true, wantsNavigation: true))
     }
 
+    func testMediaCommandsRequireAuthenticatedProjectionSession() {
+        let state = VehicleBLEFrame(src: 0x3e, dst: 0x04, command: 0x90, index: 1, payload: Data([0, 2]))
+        let info = VehicleBLEFrame(src: 0x3e, dst: 0x04, command: 0x90, index: 2, payload: Data([1, 1, 0x41]))
+        let ack = VehicleBLEFrame(src: 0x3e, dst: 0x04, command: 0x90, index: 0, payload: Data([0, 0]))
+        for frame in [state, info, ack] {
+            XCTAssertTrue(VehicleNavigationPolicy.permits(frame, pairing: false, authenticated: true, wantsNavigation: true))
+            XCTAssertFalse(VehicleNavigationPolicy.permits(frame, pairing: false, authenticated: false, wantsNavigation: true))
+            XCTAssertFalse(VehicleNavigationPolicy.permits(frame, pairing: false, authenticated: true, wantsNavigation: false))
+        }
+        XCTAssertFalse(VehicleNavigationPolicy.permits(
+            VehicleBLEFrame(src: 0x3e, dst: 0x04, command: 0x90, index: 2,
+                            payload: Data(repeating: 0, count: 221)),
+            pairing: false, authenticated: true, wantsNavigation: true))
+    }
+
+    func testIncomingMediaKeyRequiresAuthenticatedProjectionSession() {
+        let key = VehicleBLEFrame(src: 0x04, dst: 0x3e, command: 0x90, index: 0, payload: Data([3, 0]))
+        XCTAssertTrue(VehicleNavigationPolicy.permitsIncomingMediaKey(key, authenticated: true, wantsNavigation: true))
+        XCTAssertFalse(VehicleNavigationPolicy.permitsIncomingMediaKey(key, authenticated: false, wantsNavigation: true))
+        XCTAssertFalse(VehicleNavigationPolicy.permitsIncomingMediaKey(key, authenticated: true, wantsNavigation: false))
+        XCTAssertFalse(VehicleNavigationPolicy.permitsIncomingMediaKey(
+            VehicleBLEFrame(src: 0x04, dst: 0x3e, command: 0x90, index: 0, payload: Data([3])),
+            authenticated: true, wantsNavigation: true))
+    }
+
     func testEmptyAndKnownOneByteDashboardRepliesCountAsAcknowledgement() {
         let ack = VehicleBLEFrame(src: 0x23, dst: 0x3e, command: 0x71, index: 0, payload: Data())
         let ackZero = VehicleBLEFrame(src: 0x23, dst: 0x3e, command: 0x71, index: 0, payload: Data([0]))

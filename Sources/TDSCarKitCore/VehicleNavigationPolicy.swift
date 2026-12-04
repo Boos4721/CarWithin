@@ -16,9 +16,20 @@ enum VehicleNavigationPolicy {
             return authenticated && wantsNavigation && frame.payload == Data([1])
         case (0x23, 0x71, 0xff):
             return authenticated && !wantsNavigation && frame.payload.isEmpty
+        case (0x04, 0x90, 0):
+            return authenticated && wantsNavigation && frame.payload.count == 2
+        case (0x04, 0x90, 1):
+            return authenticated && wantsNavigation && frame.payload.count == 2
+        case (0x04, 0x90, 2):
+            return authenticated && wantsNavigation && frame.payload.count <= 220
         default:
             return false
         }
+    }
+
+    static func permitsIncomingMediaKey(_ frame: VehicleBLEFrame, authenticated: Bool, wantsNavigation: Bool) -> Bool {
+        frame.src == 0x04 && frame.dst == 0x3e && frame.command == 0x90 && frame.index == 0
+            && frame.payload.count == 2 && authenticated && wantsNavigation
     }
 
     static func isNavigationStartAcknowledgement(_ frame: VehicleBLEFrame) -> Bool {

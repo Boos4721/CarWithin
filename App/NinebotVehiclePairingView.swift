@@ -53,12 +53,25 @@ struct NinebotVehiclePairingView: View {
     private func content(now: TimeInterval) -> some View {
         Form {
             statusSection
+            handlebarMediaSection
             progressSection
             finderSection
             successSection
             pairingControls(now: now)
             scanDiagnosticsSection(now: now)
             savedVehiclesSection
+        }
+    }
+
+    private var handlebarMediaSection: some View {
+        Section("车把媒体按键（实验）") {
+            Toggle("接收九号车把按键", isOn: Binding(
+                get: { connection.handlebarMediaKeysEnabled },
+                set: { connection.setHandlebarMediaKeysEnabled($0) }
+            ))
+            .disabled(locked)
+            Text("启用后会向已配对车辆发送播放状态和曲目信息以激活按键上报。播放/暂停、切歌和音量键会发送到 CarPlay；仅适用于已验证的车型和固件。")
+                .font(.footnote).foregroundStyle(.secondary)
         }
     }
 
