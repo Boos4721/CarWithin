@@ -7,6 +7,8 @@ public final class BMSReadOnlyProtocol {
     public let family: BMSFamily
     public internal(set) var error: String?
     var ant = ANTBMSProtocol()
+    private var antFormatIsKnown = false
+    private var antLegacyProbeNext = false
     private var dl: BMSDLSession?
     var buffer: [UInt8] = []
     var pending: Int?
@@ -90,7 +92,10 @@ public final class BMSReadOnlyProtocol {
         guard let command = pending, now - sentAt >= limit,
               !(family == .yanyang && !buffer.isEmpty && now - lastFragment < 3 && now - sentAt < 10) else { return }
         pending = nil; buffer.removeAll()
-        if family == .ant { ant = ANTBMSProtocol() }
+        if family == .ant {
+            ant = ANTBMSProtocol()
+            if !antFormatIsKnown { antLegacyProbeNext.toggle() }
+        }
         error = "\(family.shortName) 读取超时"
         switch family {
         case .yadi: step = 0; page = [UInt8](repeating: 0, count: 124); drainUntil = now + 3
@@ -121,7 +126,11 @@ public final class BMSReadOnlyProtocol {
         let bytes: [UInt8]; let command: Int
         switch family {
         case .ant:
-            bytes = Array(ANTBMSProtocol.realtimeRequest); command = 1
+            if antFormatIsKnown || !antLegacyProbeNext {
+                bytes = Array(ANTBMSProtocol.realtimeRequest); command = 1
+            } else {
+                bytes = Array(ANTBMSProtocol.legacyRealtimeRequest); command = 0xdbdb
+            }
         case .jbd:
             if (1...4).contains(authStage) {
                 command = [0, 0x15, 0x15, 0x17, 0x18][authStage]
@@ -178,7 +187,7 @@ public final class BMSReadOnlyProtocol {
         let b = [UInt8](data)
         switch family {
         case .dl: return BMSDLSession.permitsHandshake(data)
-        case .ant: return data == ANTBMSProtocol.realtimeRequest
+        case .ant: return data == ANTBMSProtocol.realtimeRequest || data == ANTBMSProtocol.legacyRealtimeRequest
         case .jbd:
             if b.count == 7, b[0] == 0xdd, b[1] == 0xa5, (3...5).contains(b[2]) {
                 return b == [0xdd,0xa5,b[2],0,0xff,UInt8(truncatingIfNeeded: -Int(b[2])),0x77]
@@ -215,7 +224,12 @@ public final class BMSReadOnlyProtocol {
         }
         if family == .ant {
             let result = ant.append(data)
-            if !result.isEmpty { pending = nil; error = nil }
+            if !result.isEmpty {
+                pending = nil; error = nil
+                antFormatIsKnown = true
+                if case .legacy? = ant.format { antLegacyProbeNext = true }
+                else { antLegacyProbeNext = false }
+            }
             return result
         }
         timedOut(now)
