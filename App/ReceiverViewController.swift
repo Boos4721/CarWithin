@@ -134,6 +134,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private var screenAdaptation: DispatchWorkItem?
     private var pendingNinebotPlayPause: DispatchWorkItem?
     private var ninebotPlayPauseStartedAt: TimeInterval?
+    private var ninebotPlayPauseLastEventAt: TimeInterval?
     private var ninebotPlayPauseRepeatCount = 0
     /// Automatic restarts for lighter settings in this connection; at most two.
     private var autoRestarts = 0
@@ -243,36 +244,24 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         guard running, outputMode.ninebotMode != nil else { return }
         if key == .playPause {
             let now = ProcessInfo.processInfo.systemUptime
-            if let startedAt = ninebotPlayPauseStartedAt {
+            if ninebotPlayPauseStartedAt == nil {
+                ninebotPlayPauseStartedAt = now
+                ninebotPlayPauseRepeatCount = 0
+            } else {
                 ninebotPlayPauseRepeatCount += 1
-                if ninebotPlayPauseRepeatCount >= 2, now - startedAt >= 0.55 {
-                    pendingNinebotPlayPause?.cancel()
-                    pendingNinebotPlayPause = nil
-                    ninebotPlayPauseStartedAt = nil
-                    ninebotPlayPauseRepeatCount = 0
-                    receiver.press(.back)
-                }
-                return
             }
-            ninebotPlayPauseStartedAt = now
-            ninebotPlayPauseRepeatCount = 0
+            ninebotPlayPauseLastEventAt = now
+            pendingNinebotPlayPause?.cancel()
             let task = DispatchWorkItem { [weak self] in
-                guard let self, self.ninebotPlayPauseStartedAt == now else { return }
-                self.ninebotPlayPauseStartedAt = nil
-                self.ninebotPlayPauseRepeatCount = 0
-                self.pendingNinebotPlayPause = nil
-                self.receiver.press(.select)
+                guard let self, self.ninebotPlayPauseLastEventAt == now else { return }
+                self.finishNinebotPlayPause()
             }
             pendingNinebotPlayPause = task
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.55, execute: task)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: task)
             return
         }
         let pendingTap = ninebotPlayPauseStartedAt != nil
-        pendingNinebotPlayPause?.cancel()
-        pendingNinebotPlayPause = nil
-        ninebotPlayPauseStartedAt = nil
-        ninebotPlayPauseRepeatCount = 0
-        if pendingTap { receiver.press(.select) }
+        if pendingTap { finishNinebotPlayPause() }
         let control: CarPlayControl
         switch key {
         case .playPause: return
@@ -282,6 +271,19 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         case .volumeDown: control = .volumeDown
         }
         receiver.press(control)
+    }
+
+    private func finishNinebotPlayPause() {
+        let startedAt = ninebotPlayPauseStartedAt
+        let endedAt = ninebotPlayPauseLastEventAt
+        let repeats = ninebotPlayPauseRepeatCount
+        pendingNinebotPlayPause?.cancel()
+        pendingNinebotPlayPause = nil
+        ninebotPlayPauseStartedAt = nil
+        ninebotPlayPauseLastEventAt = nil
+        ninebotPlayPauseRepeatCount = 0
+        let held = startedAt.flatMap { start in endedAt.map { $0 - start >= 0.55 } } ?? false
+        receiver.press(held && repeats >= 2 ? .back : .select)
     }
 
     private func updateZeehoStatus(_ message: String) {
