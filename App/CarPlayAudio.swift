@@ -344,7 +344,8 @@ private final class NativeMicrophone {
     private var converter: AVAudioConverter?
     private var active = true
     private var installedTap = false
-    private var pending = Data()
+    private var pending: [UInt8] = []
+    private var pendingOffset = 0
     private var failures = 0
     var onLog: ((String) -> Void)?
     init(secret: SymmetricKey, connectionID: UInt64, address: String, port: UInt16, format: ReceiverAudioFormat) {
@@ -416,9 +417,10 @@ private final class NativeMicrophone {
                 pending.append(UInt8(truncatingIfNeeded: sample >> 8)); pending.append(UInt8(truncatingIfNeeded: sample))
             }
             let frames = rate / 50, bytes = frames * 2
-            while pending.count >= bytes {
-                let pcm = Data(pending.prefix(bytes))
-                pending.removeFirst(bytes)
+            while pending.count - pendingOffset >= bytes {
+                let end = pendingOffset + bytes
+                let pcm = Data(pending[pendingOffset..<end])
+                pendingOffset = end
                 let payload: Data
                 if let opusEncoder {
                     guard let encoded = try opusEncoder.encode(pcm) else { continue }
@@ -429,6 +431,13 @@ private final class NativeMicrophone {
                     if error != nil { self?.stop() }
                 })
             }
+            if pendingOffset > 0, pendingOffset == pending.count {
+                pending.removeAll(keepingCapacity: true)
+                pendingOffset = 0
+            } else if pendingOffset >= bytes * 4 {
+                pending.removeFirst(pendingOffset)
+                pendingOffset = 0
+            }
         } catch {
             failures += 1
             if failures <= 3 { onLog?(CWL("麦克风转换失败：{1}", [String(describing: error.localizedDescription)])) }
@@ -437,7 +446,7 @@ private final class NativeMicrophone {
     func stop() {
         guard active else { return }; active = false
         if installedTap { engine.inputNode.removeTap(onBus: 0); installedTap = false }
-        engine.stop(); connection.cancel(); converter = nil; pending.removeAll()
+        engine.stop(); connection.cancel(); converter = nil; pending.removeAll(keepingCapacity: false); pendingOffset = 0
     }
 }
 
