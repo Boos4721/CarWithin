@@ -145,6 +145,11 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
     private var endingAfterStopWrite = false
     private var stopWriteSubmitted = false
     private var mediaRefreshTask: Task<Void, Never>?
+    private var observedMediaKey: NinebotMediaKey?
+    private var observedMediaKeyFirstAt: TimeInterval?
+    private var observedMediaKeyLastAt: TimeInterval?
+    private var observedMediaKeyCount = 0
+    private var observedMediaKeyFlush: DispatchWorkItem?
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -171,6 +176,50 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
     }
 
     func clearDebugLogs() { debugLogs.removeAll() }
+
+    private func recordMediaKey(_ key: NinebotMediaKey) {
+        let now = ProcessInfo.processInfo.systemUptime
+        if observedMediaKey != key { flushObservedMediaKey() }
+        if observedMediaKey == nil {
+            observedMediaKey = key
+            observedMediaKeyFirstAt = now
+            observedMediaKeyCount = 0
+        }
+        observedMediaKeyCount += 1
+        observedMediaKeyLastAt = now
+        observedMediaKeyFlush?.cancel()
+        let lastAt = now
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.observedMediaKeyLastAt == lastAt else { return }
+            self.flushObservedMediaKey()
+        }
+        observedMediaKeyFlush = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.65, execute: work)
+    }
+
+    private func flushObservedMediaKey() {
+        observedMediaKeyFlush?.cancel()
+        observedMediaKeyFlush = nil
+        guard let key = observedMediaKey,
+              let firstAt = observedMediaKeyFirstAt,
+              let lastAt = observedMediaKeyLastAt else { return }
+        let title: String
+        switch key {
+        case .playPause: title = "播放/暂停"
+        case .previous: title = "上一曲"
+        case .next: title = "下一曲"
+        case .volumeUp: title = "音量＋"
+        case .volumeDown: title = "音量－"
+        }
+        let durationMS = Int((lastAt - firstAt) * 1000)
+        let meanIntervalMS = observedMediaKeyCount > 1
+            ? Int((lastAt - firstAt) * 1000 / Double(observedMediaKeyCount - 1)) : 0
+        logBLE("车把媒体键观测：\(title)，\(observedMediaKeyCount) 帧，跨度 \(durationMS) ms，平均间隔 \(meanIntervalMS) ms")
+        observedMediaKey = nil
+        observedMediaKeyFirstAt = nil
+        observedMediaKeyLastAt = nil
+        observedMediaKeyCount = 0
+    }
 
     /// Explicit user action. The target UUID remains fixed across bounded retries.
     func rePairSelectedVehicle() {
@@ -621,7 +670,10 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
             let control = NinebotMediaKey(rawValue: frame.payload[0])
             do { try send(command: 0x90, destination: 0x04, index: 0, payload: Data([0, 0])) }
             catch { logBLE("按键 ACK 发送失败：\(error.localizedDescription)") }
-            if let control { onHandlebarControl?(control) }
+            if let control {
+                recordMediaKey(control)
+                onHandlebarControl?(control)
+            }
             return
         }
         do {
