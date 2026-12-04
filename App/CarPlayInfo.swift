@@ -127,7 +127,7 @@ enum CarPlayInfo {
         Data([(select ? 1 : 0) | (home ? 2 : 0) | (back ? 4 : 0), 0, 0, UInt8(bitPattern: wheel)])
     }
     /// Indices into the media descriptor's usage array.
-    enum MediaKey: UInt8 { case play = 1, pause = 2, playPause = 3, next = 4, previous = 5, volumeUp = 7, volumeDown = 8 }
+    enum MediaKey: UInt8 { case play = 1, pause = 2, playPause = 3, next = 4, previous = 5, volumeUp = 6, volumeDown = 7 }
     /// Indices into the telephony descriptor's usage array.
     enum TelephonyKey: UInt8 { case hookSwitch = 1, flash = 2, drop = 3, mute = 4 }
 

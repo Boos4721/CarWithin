@@ -19,6 +19,10 @@ final class SameDeviceProbe {
     private var requested = false
     private var controlConnected = false
     private var expectsLocalControl = true
+    private var wiFiBootstrap: CarPlayWiFiBootstrap?
+    private var startupDeadline: CarPlayStartupDeadline?
+    private var startupTimer: DispatchSourceTimer?
+    private var lastStage = ""
     var onLog: ((String) -> Void)?
     var onFinished: ((String) -> Void)?
     var onStage: ((String) -> Void)?
@@ -29,9 +33,29 @@ final class SameDeviceProbe {
         let run = generation
         transport.onData = { [weak self] data in self?.receive(data) }
         do {
+            if let bootstrap = configuration.wiFiBootstrap {
+                wiFiBootstrap = bootstrap
+            } else {
+                wiFiBootstrap = CarPlayWiFiBootstrap(credentials: try AccessoryMessages.WiFi(
+                    ssid: configuration.ssid, password: configuration.password, channel: configuration.wifiChannel))
+            }
             // Use transport type 2 for a Wi-Fi accessory connection.
             try transport.start(withIdentifier: configuration.deviceID, transportType: 2)
-            stage(CWL("已创建本机配件端点（传输类型 2），正在建立 iAP2"))
+            if expectsLocalControl {
+                startupDeadline = CarPlayStartupDeadline(startedAt: ProcessInfo.processInfo.systemUptime)
+                let timer = DispatchSource.makeTimerSource(queue: .main)
+                timer.schedule(deadline: .now() + 1, repeating: .seconds(1))
+                timer.setEventHandler { [weak self] in
+                    guard let self, self.active, self.generation == run else { return }
+                    self.checkStartupDeadline()
+                }
+                startupTimer = timer
+                timer.resume()
+            }
+            if wiFiBootstrap?.usesCurrentNetwork == false {
+                onLog?("使用已配置的 Wi-Fi 凭据启动 CarPlay（兼容信道 \(configuration.wifiChannel)）")
+            }
+            stage("已创建本机配件端点（传输类型 2），正在建立 iAP2")
             try transport.send(IAP2Packet.presence)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
                 guard let self, self.active, self.generation == run else { return }
@@ -42,38 +66,73 @@ final class SameDeviceProbe {
                 } catch { self.finish(CWL("本机传输写入失败：{1}", [String(describing: error.localizedDescription)])) }
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
-                guard let self, self.active, self.generation == run, !self.requested else { return }
-                // Older iPhones may finish identification before announcing CarPlay availability.
-                // Keep the existing outer deadline and wait for the real availability notification.
-                if self.linked && self.authenticated && self.identified { return }
-                self.finish(CWL("会话启动超时（链路={1}，认证={2}，识别={3}）", [String(describing: self.linked), String(describing: self.authenticated), String(describing: self.identified)]))
+                guard let self, self.active, self.generation == run, !self.expectsLocalControl, !self.requested else { return }
+                self.finish("会话启动超时（链路=\(self.linked)，认证=\(self.authenticated)，识别=\(self.identified)）")
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 45) { [weak self] in
-                guard let self, self.active, self.generation == run else { return }
-                if !self.requested {
-                    self.finish(CWL("配件识别已完成，iPhone 尚未允许启动 CarPlay。"))
-                } else if self.expectsLocalControl && !self.controlConnected {
-                    self.finish(CWL("未收到 CarPlay 控制连接，请检查 Wi-Fi 名称和密码后重试。兼容信道通常可保持默认值。"))
-                }
-            }
-        } catch { finish(CWL("本机传输失败：{1}", [String(describing: error.localizedDescription)])) }
+        } catch { finish("本机传输失败：\(error.localizedDescription)") }
     }
     func stop() {
         active = false; generation = UUID(); transport.stop(); transport.onData = nil; parser = IAP2Parser()
+        startupTimer?.cancel(); startupTimer = nil; startupDeadline = nil; lastStage = ""
         identity = nil; configuration = nil; messageBytes = Data(); sequence = 0x10; acknowledgement = 0
+        wiFiBootstrap = nil
         session = 1; lastPayloadSequence = nil; linked = false; authenticated = false; identified = false; requested = false; controlConnected = false
     }
     func didConnectControl() {
-        guard active else { return }
+        guard active, !controlConnected else { return }
         controlConnected = true
-        stage(CWL("CarPlay 控制连接已建立，正在协商会话"))
+        startupDeadline?.didReceiveControlRequest(at: ProcessInfo.processInfo.systemUptime)
+        stage("CarPlay 控制连接已建立，正在协商会话")
+    }
+    func didProgressControl(_ message: String) {
+        guard active, startupTimer != nil else { return }
+        stage(message)
+    }
+    func didReceiveVideo() {
+        guard active, startupTimer != nil else { return }
+        startupDeadline?.didReceiveVideo()
+        startupTimer?.cancel(); startupTimer = nil
+        onLog?("CarPlay 已收到首帧视频，启动完成")
+    }
+    private func checkStartupDeadline() {
+        guard let failure = startupDeadline?.failure(at: ProcessInfo.processInfo.systemUptime) else { return }
+        switch failure {
+        case .accessoryHandshake:
+            finish("本机配件握手超时（链路=\(linked)，认证=\(authenticated)，识别=\(identified)）。请在设置 → 日志复制记录。")
+        case .controlConnection:
+            finish("未收到 CarPlay 控制请求。请检查所选 Wi-Fi 与密码；如已填写密码，关闭免密码实验后重试。详见设置 → 日志。")
+        case .firstVideo:
+            finish("CarPlay 已建立控制连接，但 30 秒内未收到视频。最后阶段：\(lastStage)。请在设置 → 日志复制记录。")
+        }
     }
     private func requestSession(_ configuration: ReceiverConfiguration) throws {
-        let wifi = try AccessoryMessages.WiFi(ssid: configuration.ssid, password: configuration.password, channel: configuration.wifiChannel)
         try send(AccessoryMessages.startSession(address: configuration.address, port: configuration.port,
-            deviceID: configuration.deviceID, wifi: wifi))
+            deviceID: configuration.deviceID, wifi: wiFiBootstrap?.wifi))
     }
-    private func stage(_ message: String) { onLog?(message); onStage?(message) }
+
+    private func scheduleCurrentNetworkFallback(_ configuration: ReceiverConfiguration) {
+        guard wiFiBootstrap?.usesCurrentNetwork == true else { return }
+        let run = generation
+        stage("正在尝试使用当前 Wi-Fi 启动 CarPlay（实验），不发送 Wi-Fi 配置")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in
+            guard let self, self.active, self.generation == run, !self.controlConnected else { return }
+            guard self.wiFiBootstrap?.useFallbackCredentials() == true else {
+                self.finish("使用当前 Wi-Fi 启动未建立 CarPlay 连接。请补全 Wi-Fi 密码并关闭实验选项后重试。")
+                return
+            }
+            self.stage("当前 Wi-Fi 启动尚未建立连接，正在使用已保存的 Wi-Fi 配置重试")
+            do { try self.requestSession(configuration) }
+            catch { self.finish("Wi-Fi 配置回退失败：\(error.localizedDescription)"); return }
+            for delay in [3.0, 6.0, 9.0] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                    guard let self, self.active, self.generation == run, !self.controlConnected else { return }
+                    do { try self.requestSession(configuration) }
+                    catch { self.finish("会话重试失败：\(error.localizedDescription)") }
+                }
+            }
+        }
+    }
+    private func stage(_ message: String) { lastStage = message; onLog?(message); onStage?(message) }
     private func finish(_ message: String) { onLog?(message); stop(); onFinished?(message) }
     private func ack() throws {
         try transport.send(IAP2Packet(control: 0x40, sequence: sequence, acknowledgement: acknowledgement, session: 0).encoded())
@@ -145,6 +204,7 @@ final class SameDeviceProbe {
             if controlConnected || (!expectsLocalControl && requested) { return }
             try requestSession(configuration)
             if !requested && expectsLocalControl {
+                scheduleCurrentNetworkFallback(configuration)
                 let run = generation
                 for delay in [3.0, 6.0, 9.0] {
                     DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
@@ -155,6 +215,7 @@ final class SameDeviceProbe {
                 }
             }
             requested = true
+            startupDeadline?.didRequestSession()
             stage(expectsLocalControl
                 ? CWL("已请求在 {1}:{2} 启动 CarPlay，会话正在等待 TCP 连接", [String(describing: configuration.address), String(describing: configuration.port)])
                 : CWL("已向 {1}（{2}:{3}）请求 CarPlay。请保持此 App 运行并查看 iPad 画面。", [String(describing: configuration.name), String(describing: configuration.address), String(describing: configuration.port)]))

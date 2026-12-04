@@ -1,11 +1,7 @@
 import Foundation
 
 enum NinebotMediaKey: UInt8 {
-    case playPause = 1
-    case previous = 2
-    case next = 3
-    case volumeUp = 4
-    case volumeDown = 5
+    case playPause = 1, previous = 2, next = 3, volumeUp = 4, volumeDown = 5
 }
 
 enum VehicleNavigationPolicy {
