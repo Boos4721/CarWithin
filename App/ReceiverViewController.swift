@@ -794,9 +794,6 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         connectionDetailsButton.setContentHuggingPriority(.required, for: .horizontal)
         connectionDetailsButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         heroStack.addArrangedSubview(startupActions)
-        if #available(iOS 16.0, *), let shortcutsLink = makeShortcutsLink() {
-            heroStack.addArrangedSubview(shortcutsLink)
-        }
         setupGuideButton.configuration = .plain()
         setupGuideButton.setTitle("首次配置与连接检查", for: .normal)
         setupGuideButton.addAction(UIAction { [weak self] _ in self?.openSetupGuide() }, for: .touchUpInside)
@@ -3963,15 +3960,20 @@ extension ReceiverViewController {
 
     fileprivate func rootSettingsPage() -> SettingsPageController {
         page("设置") { [unowned self] in
-            [SettingsSection("日常使用", [
+            var sections = [SettingsSection("日常使用", [
                 .page("车辆与连接", icon: ("scooter", .systemBlue), detail: { [unowned self] in self.currentVehicleName }) { [unowned self] in self.connectionSettingsPage() },
                 .page("画面与显示", icon: ("rectangle.on.rectangle", .systemIndigo)) { [unowned self] in self.visualSettingsPage() },
                 .page("电池与 BMS", icon: ("battery.100", .systemGreen), detail: { [unowned self] in
                     self.bmsEnabledSwitch.isOn ? self.bmsClient.selectedName : "关闭"
                 }) { [unowned self] in self.bmsPage() },
                 .page("声音与后台", icon: ("speaker.wave.2.fill", .systemOrange)) { [unowned self] in self.audioBackgroundPage() }
-            ]),
-            SettingsSection("帮助与诊断", [
+            ])]
+            if #available(iOS 16.0, *), let shortcutsLink = self.makeShortcutsLink() {
+                sections.append(SettingsSection("快捷指令", footer: "添加 CarWithin 快捷指令后，可从 Siri、快捷指令或个人自动化启动与停止本机 CarPlay。蓝牙连接自动化需要在快捷指令中自行选择车辆。", [
+                    .view(shortcutsLink)
+                ]))
+            }
+            sections += [SettingsSection("帮助与诊断", [
                 .page("首次配置与连接检查", icon: ("checklist", .systemBlue)) { [unowned self] in self.setupGuidePage() },
                 .page("连接诊断报告", icon: ("doc.text.magnifyingglass", .systemBlue)) { [unowned self] in self.connectionReportPage() },
                 .page("使用说明", icon: ("book.fill", .systemOrange)) { [unowned self] in self.usagePage() },
@@ -3986,6 +3988,7 @@ extension ReceiverViewController {
                     UIApplication.shared.open(URL(string: "https://v.wjx.cn/vm/e5IX6eZ.aspx")!)
                 }
             ])]
+            return sections
         }
     }
 
