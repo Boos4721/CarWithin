@@ -2764,6 +2764,9 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                 self.sameDevice.start(configuration: live, identity: identity)
             }
             prepareExternalOutput(configuration: config)
+            receiver.onNinebotNavigationRecovery = { [weak ninebotVehicle] in
+                ninebotVehicle?.retryNavigationForWiFiRecovery()
+            }
             receiver.start(configuration: config, identity: identity, preferredViewer: primaryViewer)
             beginVehicleProjection()
             watchStartupAddress(address)

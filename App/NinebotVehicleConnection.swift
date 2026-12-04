@@ -460,6 +460,13 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
         startPendingProjection()
     }
 
+    func retryNavigationForWiFiRecovery() {
+        guard purpose == .projection, wantsSession, authenticated, !disconnecting,
+              peripheral?.state == .connected else { return }
+        retryTask?.cancel()
+        requestNavigation()
+    }
+
     private func startPendingProjection() {
         guard peripheral == nil, let vehicle = pendingProjection else { return }
         pendingProjection = nil

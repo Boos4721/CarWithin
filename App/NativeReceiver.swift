@@ -62,6 +62,7 @@ final class NativeReceiver {
     private let ninebot = NinebotOutput()
     var onNinebotState: ((String) -> Void)?
     var onNinebotPhase: ((InstrumentChannelPhase) -> Void)?
+    var onNinebotNavigationRecovery: (() -> Void)?
     var onMotorcycleState: ((String) -> Void)?
     private let motorcycle = MotorcycleOutput(name: "motorcycle")
     private let motorcyclePXC = CfmotoOutput(name: "motorcycle-pxc")
@@ -259,6 +260,9 @@ final class NativeReceiver {
                     onPhase: { [weak self] in self?.onNinebotPhase?($0) },
                     onLog: { [weak self] in self?.log($0) },
                     requestKeyframe: { [weak self] in self?.requestKeyFrame(reason: "九号解码恢复") },
+                    requestNavigation: { [weak self] in
+                        DispatchQueue.main.async { [weak self] in self?.onNinebotNavigationRecovery?() }
+                    },
                     onPrepared: { [weak self] result in
                         guard let self else { return }
                         self.queue.async { [weak self] in

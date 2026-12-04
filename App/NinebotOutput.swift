@@ -34,10 +34,12 @@ final class NinebotOutput {
     func start(localAddress: String, targetAddress: String, mode: Mode, repeatIdleMap: Bool = false,
                onState: @escaping (String) -> Void, onPhase: @escaping (InstrumentChannelPhase) -> Void,
                onLog: @escaping (String) -> Void, requestKeyframe: @escaping () -> Void,
+               requestNavigation: (() -> Void)? = nil,
                onPrepared: @escaping (Result<Void, Error>) -> Void) {
         stop()
         let next = Session(queue: queue, mode: mode, repeatIdleMap: repeatIdleMap,
-                           onState: onState, onPhase: onPhase, onLog: onLog, requestKeyframe: requestKeyframe)
+                           onState: onState, onPhase: onPhase, onLog: onLog, requestKeyframe: requestKeyframe,
+                           requestNavigation: requestNavigation)
         session = next
         let overlay = bmsImage, configuration = bmsConfiguration
         queue.async {
@@ -69,6 +71,7 @@ final class NinebotOutput {
         let onPhase: (InstrumentChannelPhase) -> Void
         let onLog: (String) -> Void
         let requestKeyframe: () -> Void
+        private let requestNavigation: (() -> Void)?
         private let lock = NSLock()
         private var cancelled = false
         private var acceptingFrames = true
@@ -97,9 +100,9 @@ final class NinebotOutput {
         private var jpegFramesSent = 0
         private var jpegFramesDropped = 0
         private var lastJPEGReport = 0.0
-        // Only a reply to a recent, successfully sent probe can enable 4.3-inch video.
-        private static let jpegReplyTimeout: TimeInterval = 4
-        private var pendingJPEGHeartbeats: [UInt32: TimeInterval] = [:]
+        // Only replies to a recent probe on the current transport can enable video.
+        private static let replyTimeout: TimeInterval = 4
+        private var pendingHeartbeats: [UInt32: TimeInterval] = [:]
         private var startupRetries = 0
         private var decoder: TailingH264Decoder?
         private var encoder: H264Encoder?
@@ -127,7 +130,7 @@ final class NinebotOutput {
 
         init(queue: DispatchQueue, mode: Mode, repeatIdleMap: Bool, onState: @escaping (String) -> Void,
              onPhase: @escaping (InstrumentChannelPhase) -> Void, onLog: @escaping (String) -> Void,
-             requestKeyframe: @escaping () -> Void) {
+             requestKeyframe: @escaping () -> Void, requestNavigation: (() -> Void)?) {
             self.queue = queue
             self.mode = mode
             self.repeatIdleMap = mode == .fiveInch && repeatIdleMap
@@ -136,6 +139,7 @@ final class NinebotOutput {
             self.onPhase = onPhase
             self.onLog = onLog
             self.requestKeyframe = requestKeyframe
+            self.requestNavigation = requestNavigation
         }
 
         func start(_ local: String, _ target: String, onPrepared: @escaping (Result<Void, Error>) -> Void) {
@@ -274,33 +278,40 @@ final class NinebotOutput {
             guard let video, let control else { return }
             do {
                 if now >= nextHeartbeat {
+                    if !usesJPEG, ReceiverConfiguration.wifiIPv4Address() != localAddress {
+                        beginNetworkRecovery(ConfigurationError("九号仪表 Wi-Fi 地址已变化"), at: now)
+                        return
+                    }
                     nextHeartbeat = now + 1
                     counter &+= 1
                     let heartbeat = usesJPEG ? NinebotJPEGPacketizer.heartbeat(counter: counter)
                                            : NinebotH264Packetizer.heartbeat(counter: counter)
                     do {
                         try control.send(heartbeat)
-                        if usesJPEG {
-                            pendingJPEGHeartbeats = pendingJPEGHeartbeats.filter { now - $0.value < Self.jpegReplyTimeout }
-                            pendingJPEGHeartbeats[counter] = now
+                        if usesJPEG || sevenInch {
+                            pendingHeartbeats = pendingHeartbeats.filter { now - $0.value < Self.replyTimeout }
+                            pendingHeartbeats[counter] = now
                         }
                     }
                     catch let error as NinebotSocketError where error.isTransient || (usesJPEG && error.isRoutingError) {}
                 }
                 for _ in 0..<8 {
                     guard let response = try control.receive(toleratingRoutingErrors: usesJPEG) else { break }
-                    if sevenInch, let reply = NinebotH264Packetizer.sevenInchHeartbeatReply(response), counter &- reply.counter < 8 {
-                        lastReply = now
-                        if kcp == nil {
+                    if sevenInch, let reply = NinebotH264Packetizer.sevenInchHeartbeatReply(response) {
+                        guard let sentAt = takeHeartbeat(reply.counter, at: now) else { continue }
+                        if kcp?.conversation != reply.conversation {
+                            if kcp != nil { acknowledgedVideo = false }
                             kcp = try NinebotKCPVideo(socket: video, conversation: reply.conversation)
+                            sentPicture = false
+                            lastFrame = -.infinity
+                            lastKeyframe = -.infinity
                             onLog("九号 7 寸已协商 KCP 会话号：\(reply.conversation)")
                         }
+                        lastReply = sentAt
                     } else if !sevenInch, let reply = NinebotH264Packetizer.heartbeatReplyCounter(response) {
                         guard counter &- reply < 8 else { continue }
                         if usesJPEG {
-                            guard let sentAt = pendingJPEGHeartbeats.removeValue(forKey: reply),
-                                  sentAt > (lastReply ?? -.infinity),
-                                  now - sentAt < Self.jpegReplyTimeout else { continue }
+                            guard let sentAt = takeHeartbeat(reply, at: now) else { continue }
                             if lastReply == nil {
                                 onLog(CWL("九号 4.3 寸收到 RTCP 回应 #{1}", [String(describing: reply)]))
                             }
@@ -312,10 +323,10 @@ final class NinebotOutput {
                 }
                 if usesJPEG {
                     guard let lastReply else {
-                        if now - origin >= Self.jpegReplyTimeout { report(CWL("未收到仪表回应，请检查 Wi-Fi 和仪表 IP。"), phase: .ready) }
+                        if now - origin >= Self.replyTimeout { report(CWL("未收到仪表回应，请检查 Wi-Fi 和仪表 IP。"), phase: .ready) }
                         return
                     }
-                    guard now - lastReply < Self.jpegReplyTimeout else {
+                    guard now - lastReply < Self.replyTimeout else {
                         let message = CWL("仪表已停止回应，4.3 寸投屏已结束。")
                         onLog(message)
                         report(message, phase: .failed)
@@ -336,8 +347,12 @@ final class NinebotOutput {
                 } else if now - origin > 4 {
                     report("未收到仪表回应，请检查 Wi-Fi 和仪表 IP。", phase: .ready)
                 }
+                if !usesJPEG, let lastReply, now - lastReply >= Self.replyTimeout {
+                    beginNetworkRecovery(ConfigurationError("九号仪表心跳超时"), at: now)
+                    return
+                }
                 if sevenInch {
-                    guard let kcp else { return }
+                    guard let kcp, let lastReply, now - lastReply < Self.replyTimeout else { return }
                     if try kcp.poll(at: now), !acknowledgedVideo {
                         acknowledgedVideo = true
                         onLog("九号 7 寸仪表已确认收到 KCP 视频数据")
@@ -376,15 +391,24 @@ final class NinebotOutput {
                 } catch let error as NinebotSocketError where error.isTransient {
                     lastKeyframe = -.infinity
                 }
-            } catch let error as NinebotSocketError where error.isNetworkUnavailable {
-                networkRecoverySince = now
-                networkRecoveryError = error
-                nextNetworkRecoveryAttempt = now + 0.5
-                channels?.close(); channels = nil; kcp = nil
-                lastReply = nil; acknowledgedVideo = false; sentPicture = false
-                onLog("九号 Wi-Fi 暂不可用，最多等待 8 秒恢复投屏通道：\(error.localizedDescription)")
-                report("Wi-Fi 暂时中断，正在恢复投屏通道…", phase: .recovering)
+            } catch let error as NinebotSocketError where error.isNetworkUnavailable || error.requiresRebind {
+                beginNetworkRecovery(error, at: now)
+            } catch let error as NinebotKCPVideo.Failure where error == .noAcknowledgement {
+                beginNetworkRecovery(error, at: now)
             } catch { fail(error) }
+        }
+
+        private func beginNetworkRecovery(_ error: Error, at now: Double) {
+            guard networkRecoverySince == nil else { return }
+            networkRecoverySince = now
+            networkRecoveryError = error
+            nextNetworkRecoveryAttempt = now + 0.5
+            channels?.close(); channels = nil; kcp = nil
+            lastReply = nil; acknowledgedVideo = false; sentPicture = false
+            pendingHeartbeats.removeAll()
+            if sevenInch { requestNavigation?() }
+            onLog("九号投屏通道中断，最多等待 8 秒恢复：\(error.localizedDescription)")
+            report("Wi-Fi 暂时中断，正在恢复投屏通道…", phase: .recovering)
         }
 
         private func recoverNetwork(at now: Double) {
@@ -395,14 +419,15 @@ final class NinebotOutput {
             }
             guard now >= nextNetworkRecoveryAttempt else { return }
             nextNetworkRecoveryAttempt = now + 0.5
-            // A different address is handled by the controller's startup monitor.
-            guard ReceiverConfiguration.wifiIPv4Address() == localAddress else { return }
+            guard let address = ReceiverConfiguration.wifiIPv4Address() else { return }
+            localAddress = address
             do {
                 let channels = try NinebotUDPChannels(localIP: localAddress, remoteIP: targetAddress)
                 counter &+= 1
                 let heartbeat = usesJPEG ? NinebotJPEGPacketizer.heartbeat(counter: counter)
                                          : NinebotH264Packetizer.heartbeat(counter: counter)
                 try channels.control.send(heartbeat)
+                if usesJPEG || sevenInch { pendingHeartbeats[counter] = now }
                 guard active else { return }
                 self.channels = channels
                 networkRecoverySince = nil; networkRecoveryError = nil
@@ -414,6 +439,12 @@ final class NinebotOutput {
             } catch let error as NinebotSocketError where error.isNetworkUnavailable || error.isTransient || error.isPortInUse {
                 networkRecoveryError = error
             } catch { fail(error) }
+        }
+
+        private func takeHeartbeat(_ counter: UInt32, at now: TimeInterval) -> TimeInterval? {
+            guard let sentAt = pendingHeartbeats.removeValue(forKey: counter),
+                  sentAt > (lastReply ?? -.infinity), now - sentAt < Self.replyTimeout else { return nil }
+            return sentAt
         }
 
         private func sendJPEGFrame(to video: NinebotUDPSocket, at now: Double) throws {
@@ -519,7 +550,7 @@ final class NinebotOutput {
             timer = nil
             if usesJPEG {
                 if !status.isEmpty { saveJPEGReport(status) }
-                if let lastReply, ProcessInfo.processInfo.systemUptime - lastReply < Self.jpegReplyTimeout {
+                if let lastReply, ProcessInfo.processInfo.systemUptime - lastReply < Self.replyTimeout {
                     try? control?.send(jpegPacketizer.bye(timestamp: jpegTimestamp, unixMilliseconds: Self.unixMilliseconds))
                 }
             } else {
