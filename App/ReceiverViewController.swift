@@ -1889,6 +1889,20 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     @objc private func startPictureInPicture() {
         if !pictureInPicture.start() { statusLabel.text = CWL("暂时无法开启画中画") }
     }
+    func handleProjectionURL(_ url: URL) {
+        guard url.scheme?.lowercased() == "carwithin", url.path.isEmpty,
+              url.query == nil, url.fragment == nil, url.user == nil, url.password == nil, url.port == nil,
+              viewIfLoaded?.window != nil else { return }
+        switch url.host?.lowercased() {
+        case "start":
+            guard !running, !waitingForNetwork else { return }
+            modeControl.selectedSegmentIndex = 1
+            modeChanged()
+            toggleReceiver()
+        case "stop": stop()
+        default: return
+        }
+    }
     private var displayAspectHeight: CGFloat {
         let plan = planDisplay(for: targetScreen)
         return CGFloat(plan.height) / CGFloat(plan.width)
