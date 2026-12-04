@@ -12,6 +12,9 @@ import PhotosUI
 import ImageIO
 import UniformTypeIdentifiers
 import Security
+#if !targetEnvironment(macCatalyst)
+import AppIntents
+#endif
 
 final class ReceiverViewController: UIViewController, CLLocationManagerDelegate {
     private let receiver = NativeReceiver()
@@ -791,6 +794,9 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         connectionDetailsButton.setContentHuggingPriority(.required, for: .horizontal)
         connectionDetailsButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         heroStack.addArrangedSubview(startupActions)
+        if #available(iOS 16.0, *), let shortcutsLink = makeShortcutsLink() {
+            heroStack.addArrangedSubview(shortcutsLink)
+        }
         setupGuideButton.configuration = .plain()
         setupGuideButton.setTitle("首次配置与连接检查", for: .normal)
         setupGuideButton.addAction(UIAction { [weak self] _ in self?.openSetupGuide() }, for: .touchUpInside)
@@ -1928,6 +1934,18 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         button.setTitle(CWL("已复制"), for: .normal)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { button.setTitle(CWL("复制"), for: .normal) }
     }
+    #if !targetEnvironment(macCatalyst)
+    @available(iOS 16.0, *)
+    private func makeShortcutsLink() -> UIView? {
+        let host = UIHostingController(rootView: ShortcutsLink(action: {}).shortcutsLinkStyle(.dark))
+        addChild(host)
+        host.view.backgroundColor = .clear
+        host.didMove(toParent: self)
+        return host.view
+    }
+    #else
+    private func makeShortcutsLink() -> UIView? { nil }
+    #endif
     @objc private func startPictureInPicture() {
         if !pictureInPicture.start() { statusLabel.text = CWL("暂时无法开启画中画") }
     }

@@ -12,6 +12,46 @@ struct OpenCarWithinIntent: AppIntent {
         .result()
     }
 }
+
+@available(iOS 16.0, *)
+struct StartCarPlayIntent: AppIntent {
+    static let title: LocalizedStringResource = "启动本机 CarPlay"
+    static let openAppWhenRun = true
+
+    func perform() async throws -> some IntentResult {
+        if let url = URL(string: "carwithin://start") {
+            _ = await UIApplication.shared.open(url, options: [:])
+        }
+        return .result()
+    }
+}
+
+@available(iOS 16.0, *)
+struct StopCarPlayIntent: AppIntent {
+    static let title: LocalizedStringResource = "停止本机 CarPlay"
+    static let openAppWhenRun = true
+
+    func perform() async throws -> some IntentResult {
+        if let url = URL(string: "carwithin://stop") {
+            _ = await UIApplication.shared.open(url, options: [:])
+        }
+        return .result()
+    }
+}
+
+@available(iOS 16.0, *)
+struct CarWithinShortcuts: AppShortcutsProvider {
+    static var appShortcuts: [AppShortcut] {
+        [
+            AppShortcut(intent: OpenCarWithinIntent(), phrases: ["打开 \(.applicationName)"],
+                        shortTitle: "打开 CarWithin", systemImageName: "car.side"),
+            AppShortcut(intent: StartCarPlayIntent(), phrases: ["在 \(.applicationName) 启动本机 CarPlay"],
+                        shortTitle: "启动 CarPlay", systemImageName: "carplay"),
+            AppShortcut(intent: StopCarPlayIntent(), phrases: ["在 \(.applicationName) 停止本机 CarPlay"],
+                        shortTitle: "停止 CarPlay", systemImageName: "stop.circle")
+        ]
+    }
+}
 #endif
 
 @main

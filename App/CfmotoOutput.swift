@@ -110,6 +110,7 @@ final class CfmotoOutput {
         private var connection: PxcConnection?
         private var decoder: TailingH264Decoder?
         private var encoder: H264Encoder?
+        private let pixelScaler = SoftwarePixelBufferScaler()
         private var scaledBuffer: CVPixelBuffer?
         private var scaledBufferSize = (0, 0)
         private var parameters = VideoParameterSets(codec: .h264)
@@ -491,6 +492,7 @@ final class CfmotoOutput {
         private func fittedImage(_ image: CVPixelBuffer) throws -> CVPixelBuffer {
             let width = encodeWidth, height = encodeHeight
             if CVPixelBufferGetWidth(image) == width, CVPixelBufferGetHeight(image) == height { return image }
+            if let scaled = try pixelScaler.aspectFit(image, width: width, height: height) { return scaled }
             let buffer: CVPixelBuffer
             if let existing = scaledBuffer, scaledBufferSize == (width, height) {
                 buffer = existing

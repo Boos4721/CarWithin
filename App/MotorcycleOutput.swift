@@ -73,6 +73,7 @@ final class MotorcycleOutput {
         private let device: UUID?
         private var decoder: TailingH264Decoder?
         private var encoder: H264Encoder?
+        private let pixelScaler = SoftwarePixelBufferScaler()
         private var parameters = VideoParameterSets(codec: .h264)
         private var waitingForIDR = true
         private var latest: CVPixelBuffer?
@@ -454,6 +455,7 @@ final class MotorcycleOutput {
         private func fittedImage(_ image: CVPixelBuffer) throws -> CVPixelBuffer {
             let width = encodeWidth, height = encodeHeight
             if CVPixelBufferGetWidth(image) == width, CVPixelBufferGetHeight(image) == height { return image }
+            if let scaled = try pixelScaler.aspectFit(image, width: width, height: height) { return scaled }
             var buffer: CVPixelBuffer?
             let status = CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA,
                                              [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &buffer)

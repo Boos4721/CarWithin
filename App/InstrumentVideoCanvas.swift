@@ -10,6 +10,7 @@ final class InstrumentVideoCanvas {
     private var bmsOverlay: CIImage?
     private var bmsConfiguration = ANTBMSCardConfiguration()
     private var compositor: CIContext?
+    private let pixelScaler = SoftwarePixelBufferScaler()
     private let colorSpace = CGColorSpaceCreateDeviceRGB()
     private var bufferPool: CVPixelBufferPool?
     private var bufferPoolSize = (0, 0)
@@ -57,7 +58,7 @@ final class InstrumentVideoCanvas {
         if refresh || cachedJPEG == nil || cachedBounds != bounds {
             let context = ensureCompositor()
             cachedJPEG = autoreleasepool {
-                context.jpegRepresentation(of: fittedCanvas(image, in: bounds),
+                context.jpegRepresentation(of: jpegCanvas(image, in: bounds),
                     colorSpace: colorSpace,
                     options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.8])
             }
@@ -98,6 +99,7 @@ final class InstrumentVideoCanvas {
         let sourceWidth = CVPixelBufferGetWidth(image)
         let sourceHeight = CVPixelBufferGetHeight(image)
         if bmsOverlay == nil, sourceWidth == width, sourceHeight == height { return image }
+        if bmsOverlay == nil, let scaled = try pixelScaler.aspectFit(image, width: width, height: height) { return scaled }
         let buffer = try makeBuffer(width: width, height: height)
         let bounds = CGRect(x: 0, y: 0, width: width, height: height)
         // Fast path for 1:1 32BGRA frames: copy pixels directly and alpha-blend only the
@@ -114,6 +116,17 @@ final class InstrumentVideoCanvas {
             context.render(fittedCanvas(image, in: bounds), to: buffer, bounds: bounds, colorSpace: colorSpace)
         }
         return buffer
+    }
+
+    private func jpegCanvas(_ image: CVPixelBuffer, in bounds: CGRect) -> CIImage {
+        if bmsOverlay == nil {
+            do {
+                if let scaled = try pixelScaler.aspectFit(image, width: Int(bounds.width), height: Int(bounds.height)) {
+                    return CIImage(cvPixelBuffer: scaled)
+                }
+            } catch { }
+        }
+        return fittedCanvas(image, in: bounds)
     }
 
     private func preparedOverlay(_ overlay: CGImage, width: Int, height: Int) -> CGImage? {

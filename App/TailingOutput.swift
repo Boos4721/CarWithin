@@ -66,6 +66,7 @@ final class TailingOutputSession: @unchecked Sendable {
     // used by a background iOS app; always use CPU here to avoid transition races.
     private let context = CIContext(options: [.cacheIntermediates: false, .useSoftwareRenderer: true])
     private let colorSpace = CGColorSpaceCreateDeviceRGB()
+    private let pixelScaler = SoftwarePixelBufferScaler()
     #if DEBUG
     private let performance = TailingPerformanceDiagnostics()
     #endif
@@ -241,16 +242,31 @@ final class TailingOutputSession: @unchecked Sendable {
             }
             guard isActive else { return }
             autoreleasepool {
-                let source = CIImage(cvPixelBuffer: buffer)
-                let bounds = CGRect(x: 0, y: 0, width: 480, height: 272)
-                let scale = min(bounds.width / source.extent.width, bounds.height / source.extent.height)
-                let scaled = source.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-                let centered = scaled.transformed(by: CGAffineTransform(
-                    translationX: (bounds.width - scaled.extent.width) / 2 - scaled.extent.minX,
-                    y: (bounds.height - scaled.extent.height) / 2 - scaled.extent.minY))
-                let image = centered.composited(over: CIImage(color: .black).cropped(to: bounds)).cropped(to: bounds)
                 do {
+                    #if DEBUG
+                    let scaleStarted = ProcessInfo.processInfo.systemUptime
+                    #endif
+                    let image: CIImage
+                    if let scaled = try pixelScaler.aspectFit(buffer, width: 480, height: 272) {
+                        image = CIImage(cvPixelBuffer: scaled)
+                    } else {
+                        let source = CIImage(cvPixelBuffer: buffer)
+                        let bounds = CGRect(x: 0, y: 0, width: 480, height: 272)
+                        let scale = min(bounds.width / source.extent.width, bounds.height / source.extent.height)
+                        let scaled = source.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+                        let centered = scaled.transformed(by: CGAffineTransform(
+                            translationX: (bounds.width - scaled.extent.width) / 2 - scaled.extent.minX,
+                            y: (bounds.height - scaled.extent.height) / 2 - scaled.extent.minY))
+                        image = centered.composited(over: CIImage(color: .black).cropped(to: bounds)).cropped(to: bounds)
+                    }
+                    #if DEBUG
+                    performance.scaled(duration: ProcessInfo.processInfo.systemUptime - scaleStarted)
+                    let jpegStarted = ProcessInfo.processInfo.systemUptime
+                    #endif
                     let encoded = try TailingJPEGEncoder.encode(image, context: context, colorSpace: colorSpace)
+                    #if DEBUG
+                    performance.jpegEncoded(duration: ProcessInfo.processInfo.systemUptime - jpegStarted)
+                    #endif
                     reportedJPEGError = false
                     condition.lock()
                     if !closed && !failed {
@@ -344,9 +360,10 @@ private struct TailingDeliveryStatistics {
 /// Low-frequency diagnostics; does not change the shipping pipeline or add per-frame logging.
 final class TailingPerformanceDiagnostics: @unchecked Sendable {
     private let lock = NSLock()
-    private var decodeCount = 0, encodeCount = 0
+    private var decodeCount = 0, encodeCount = 0, scaleCount = 0, jpegCount = 0
     private var decodeTime = 0.0, decodeMaximum = 0.0, queueMaximum = 0.0
-    private var encodeTime = 0.0, encodeMaximum = 0.0
+    private var encodeTime = 0.0, encodeMaximum = 0.0, scaleTime = 0.0, scaleMaximum = 0.0
+    private var jpegTime = 0.0, jpegMaximum = 0.0
     private var lastTime = ProcessInfo.processInfo.systemUptime
     private var lastCPU = cpuTime()
 
@@ -359,18 +376,29 @@ final class TailingPerformanceDiagnostics: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         encodeCount += 1; encodeTime += duration; encodeMaximum = max(encodeMaximum, duration)
     }
+    func scaled(duration: Double) {
+        lock.lock(); defer { lock.unlock() }
+        scaleCount += 1; scaleTime += duration; scaleMaximum = max(scaleMaximum, duration)
+    }
+    func jpegEncoded(duration: Double) {
+        lock.lock(); defer { lock.unlock() }
+        jpegCount += 1; jpegTime += duration; jpegMaximum = max(jpegMaximum, duration)
+    }
     func report() -> String {
         lock.lock(); defer { lock.unlock() }
         let now = ProcessInfo.processInfo.systemUptime, cpu = Self.cpuTime()
         let elapsed = max(0.001, now - lastTime)
-        let text = String(format: CWL("台铃性能：进程 CPU %.0f%%（单核100%%），解码 %d 帧 平均/最大 %.1f/%.1f ms，解码排队最大 %.1f ms，JPEG %d 帧 平均/最大 %.1f/%.1f ms，热状态 %d"),
+        let text = String(format: CWL("台铃性能：进程 CPU %.0f%%（单核100%%），解码 %d 帧 平均/最大 %.1f/%.1f ms，排队最大 %.1f ms，缩放 %d 帧 平均/最大 %.1f/%.1f ms，JPEG %d 帧 平均/最大 %.1f/%.1f ms，总处理 %d 帧 平均/最大 %.1f/%.1f ms，热状态 %d"),
             (cpu - lastCPU) / elapsed * 100, decodeCount, decodeTime / Double(max(1, decodeCount)) * 1000,
-            decodeMaximum * 1000, queueMaximum * 1000, encodeCount,
+            decodeMaximum * 1000, queueMaximum * 1000, scaleCount,
+            scaleTime / Double(max(1, scaleCount)) * 1000, scaleMaximum * 1000,
+            jpegCount, jpegTime / Double(max(1, jpegCount)) * 1000, jpegMaximum * 1000, encodeCount,
             encodeTime / Double(max(1, encodeCount)) * 1000, encodeMaximum * 1000,
             ProcessInfo.processInfo.thermalState.rawValue)
         lastTime = now; lastCPU = cpu
-        decodeCount = 0; encodeCount = 0
+        decodeCount = 0; encodeCount = 0; scaleCount = 0; jpegCount = 0
         decodeTime = 0; decodeMaximum = 0; queueMaximum = 0; encodeTime = 0; encodeMaximum = 0
+        scaleTime = 0; scaleMaximum = 0; jpegTime = 0; jpegMaximum = 0
         return text
     }
     static func cpuTime() -> Double {
