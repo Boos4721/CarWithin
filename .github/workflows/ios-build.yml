@@ -12,7 +12,7 @@ on:
         options:
           - macos-15
           - macos-15-intel
-        default: macos-15
+        default: macos-15-intel
 
 permissions:
   contents: read
@@ -24,7 +24,7 @@ concurrency:
 jobs:
   build:
     name: Build unsigned iOS app
-    runs-on: ${{ inputs.macos_runner || 'macos-15' }}
+    runs-on: ${{ inputs.macos_runner || 'macos-15-intel' }}
     timeout-minutes: 45
     steps:
       - name: Check out source
