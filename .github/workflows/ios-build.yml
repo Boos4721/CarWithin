@@ -40,6 +40,29 @@ jobs:
           xcodebuild -version
           swift --version
 
+      - name: Stage and validate bundled MFi identity
+        shell: bash
+        env:
+          MFI_CERTIFICATE_P7B_BASE64: ${{ secrets.MFI_CERTIFICATE_P7B_BASE64 }}
+          MFI_LEAF_CER_BASE64: ${{ secrets.MFI_LEAF_CER_BASE64 }}
+          MFI_PRIVATE_X963_BASE64: ${{ secrets.MFI_PRIVATE_X963_BASE64 }}
+        run: |
+          set -euo pipefail
+          : "${MFI_CERTIFICATE_P7B_BASE64:?Missing MFi certificate chain secret}"
+          : "${MFI_LEAF_CER_BASE64:?Missing MFi leaf certificate secret}"
+          : "${MFI_PRIVATE_X963_BASE64:?Missing MFi private key secret}"
+          mkdir -p App/BundledIdentity
+          printf '%s' "$MFI_CERTIFICATE_P7B_BASE64" | base64 -D > App/BundledIdentity/certificate.p7b
+          printf '%s' "$MFI_LEAF_CER_BASE64" | base64 -D > App/BundledIdentity/leaf.cer
+          printf '%s' "$MFI_PRIVATE_X963_BASE64" | base64 -D > App/BundledIdentity/private.x963
+          python3 -m venv "$RUNNER_TEMP/CarWithinMFiTools"
+          "$RUNNER_TEMP/CarWithinMFiTools/bin/pip" install 'cryptography>=42,<51'
+          "$RUNNER_TEMP/CarWithinMFiTools/bin/python" - <<'PY' | tee artifacts/mfi-identity-validation.log
+          from Tools.package_identity import validate_identity
+          validate_identity('App/BundledIdentity')
+          print('MFi certificate chain, matching private key, and ECDSA self-test passed.')
+          PY
+
       - name: Generate Xcode project
         run: python3 Tools/generate_project.py
 
@@ -113,7 +136,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= \
             build 2>&1 | tee artifacts/ios-build.log
 
-      - name: Package unsigned IPA
+      - name: Package unsigned IPA with MFi identity
         shell: bash
         run: |
           app_path="$RUNNER_TEMP/CarWithinBuild/Build/Products/Release-iphoneos/TDSCarKit.app"
@@ -123,15 +146,14 @@ jobs:
           ditto "$app_path" "$package_root/Payload/TDSCarKit.app"
           (
             cd "$package_root"
-            ditto -c -k --keepParent Payload "$GITHUB_WORKSPACE/artifacts/CarWithin-ios16-unsigned.ipa"
+            ditto -c -k --keepParent Payload "$GITHUB_WORKSPACE/artifacts/CarWithin-ios16-mfi-unsigned.ipa"
           )
-          shasum -a 256 artifacts/CarWithin-ios16-unsigned.ipa > artifacts/SHA256SUMS.txt
+          shasum -a 256 artifacts/CarWithin-ios16-mfi-unsigned.ipa > artifacts/SHA256SUMS.txt
           git rev-parse HEAD > artifacts/source-commit.txt
           cp App/TDSCarKit.entitlements artifacts/required-entitlements.plist
           cp Tools/package_identity.py artifacts/
-          printf '%s\n' 'Unsigned iOS build for standard sideload signing.' \
-            'This CI IPA has NO bundled MFi identity. Re-signing alone does not add one.' \
-            'Use the separately prepared bundled-identity IPA, or import your own working identity in the app.' \
+          printf '%s\n' 'Unsigned iOS build with the configured MFi identity bundled.' \
+            'Re-sign with your signing certificate before installation.' \
             'Local packaging: python3 package_identity.py SOURCE.ipa --identity-directory LOCAL_FOLDER --output bundled-identity-unsigned.ipa (requires cryptography).' \
             'Wi-Fi features require Hotspot Configuration and Access WiFi Information signing capabilities.' \
             > artifacts/INSTALL.txt
@@ -156,8 +178,9 @@ jobs:
             'TrollStore TIPA with the project Wi-Fi entitlements fakesigned into the app executable.' \
             'Install only with TrollStore on a supported device/firmware. TrollStore supports iOS 16.0–16.6.1 and iOS 16.7 RC (20H18); other iOS 16.7 builds are not supported by TrollStore.' \
             'The app minimum OS is iOS 16.0. Same-device CarPlay and background behavior still need device testing.' \
-            'No MFi identity is bundled because it contains a private credential. Import your own identity from a working original IPA in the app before starting CarPlay.' \
+            'The configured MFi identity is bundled. This TIPA contains a private credential; keep it private.' \
             > artifacts/TROLLSTORE-INSTALL.txt
+          rm -rf App/BundledIdentity
 
       - name: Upload IPA and build logs
         if: always()
