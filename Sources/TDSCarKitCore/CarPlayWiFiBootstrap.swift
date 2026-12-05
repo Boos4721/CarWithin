@@ -34,4 +34,15 @@ public struct CarPlayWiFiBootstrap {
         self.fallback = nil
         return true
     }
+
+    /// Retry with the already-associated Wi-Fi network when sending credentials
+    /// did not produce a CarPlay control connection. Keep credentials available
+    /// for one final retry in case the system needs the wireless group.
+    @discardableResult
+    public mutating func useCurrentNetworkWithoutCredentials() -> Bool {
+        guard let credentials = wifi else { return false }
+        wifi = nil
+        fallback = credentials
+        return true
+    }
 }

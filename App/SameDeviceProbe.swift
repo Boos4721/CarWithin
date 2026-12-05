@@ -18,6 +18,7 @@ final class SameDeviceProbe {
     private var messageBytes = Data()
     private var requested = false
     private var controlConnected = false
+    private var wifiBootstrapFallbackAttempts = 0
     private var expectsLocalControl = true
     private var wiFiBootstrap: CarPlayWiFiBootstrap?
     private var startupDeadline: CarPlayStartupDeadline?
@@ -30,6 +31,7 @@ final class SameDeviceProbe {
     func start(configuration: ReceiverConfiguration, identity: AccessoryIdentity, expectsLocalControl: Bool = true) {
         stop(); active = true; self.identity = identity; self.configuration = configuration
         self.expectsLocalControl = expectsLocalControl
+        wifiBootstrapFallbackAttempts = 0
         let run = generation
         transport.onData = { [weak self] data in self?.receive(data) }
         do {
@@ -77,6 +79,7 @@ final class SameDeviceProbe {
         identity = nil; configuration = nil; messageBytes = Data(); sequence = 0x10; acknowledgement = 0
         wiFiBootstrap = nil
         session = 1; lastPayloadSequence = nil; linked = false; authenticated = false; identified = false; requested = false; controlConnected = false
+        wifiBootstrapFallbackAttempts = 0
     }
     func didConnectControl() {
         guard active, !controlConnected else { return }
@@ -100,7 +103,7 @@ final class SameDeviceProbe {
         case .accessoryHandshake:
             finish("本机配件握手超时（链路=\(linked)，认证=\(authenticated)，识别=\(identified)）。请在设置 → 日志复制记录。")
         case .controlConnection:
-            finish("未收到 CarPlay 控制请求。请检查所选 Wi-Fi 与密码；如已填写密码，关闭免密码实验后重试。详见设置 → 日志。")
+            finish("未收到 CarPlay 控制请求。已尝试配置凭据与当前 Wi-Fi 两种启动方式；请检查所选 Wi-Fi，并在设置 → 日志查看连接阶段。")
         case .firstVideo:
             finish("CarPlay 已建立控制连接，但 30 秒内未收到视频。最后阶段：\(lastStage)。请在设置 → 日志复制记录。")
         }
@@ -110,26 +113,28 @@ final class SameDeviceProbe {
             deviceID: configuration.deviceID, wifi: wiFiBootstrap?.wifi))
     }
 
-    private func scheduleCurrentNetworkFallback(_ configuration: ReceiverConfiguration) {
-        guard wiFiBootstrap?.usesCurrentNetwork == true else { return }
+    private func scheduleCurrentNetworkFallback(_ configuration: ReceiverConfiguration, after delay: TimeInterval = 12) {
+        guard let wiFiBootstrap,
+              wiFiBootstrap.usesCurrentNetwork || wiFiBootstrap.availableCredentials != nil,
+              wifiBootstrapFallbackAttempts < 2 else { return }
         let run = generation
-        stage("正在尝试使用当前 Wi-Fi 启动 CarPlay（实验），不发送 Wi-Fi 配置")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self, self.active, self.generation == run, !self.controlConnected else { return }
-            guard self.wiFiBootstrap?.useFallbackCredentials() == true else {
-                self.finish("使用当前 Wi-Fi 启动未建立 CarPlay 连接。请补全 Wi-Fi 密码并关闭实验选项后重试。")
+            let wasUsingCurrentNetwork = self.wiFiBootstrap?.usesCurrentNetwork == true
+            let switched = wasUsingCurrentNetwork
+                ? self.wiFiBootstrap?.useFallbackCredentials() == true
+                : self.wiFiBootstrap?.useCurrentNetworkWithoutCredentials() == true
+            guard switched else {
+                self.finish("CarPlay 未建立控制连接。请确认已连接所选 Wi-Fi，并检查网络名称和密码后重试。")
                 return
             }
-            self.stage("当前 Wi-Fi 启动尚未建立连接，正在使用已保存的 Wi-Fi 配置重试")
+            self.wifiBootstrapFallbackAttempts += 1
+            self.stage(wasUsingCurrentNetwork
+                ? "复用当前 Wi-Fi 未建立 CarPlay 连接，正在改用已配置凭据重试"
+                : "已配置凭据未建立 CarPlay 连接，正在改为复用当前 Wi-Fi 重试")
             do { try self.requestSession(configuration) }
             catch { self.finish("Wi-Fi 配置回退失败：\(error.localizedDescription)"); return }
-            for delay in [3.0, 6.0, 9.0] {
-                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-                    guard let self, self.active, self.generation == run, !self.controlConnected else { return }
-                    do { try self.requestSession(configuration) }
-                    catch { self.finish("会话重试失败：\(error.localizedDescription)") }
-                }
-            }
+            self.scheduleCurrentNetworkFallback(configuration, after: 12)
         }
     }
     private func stage(_ message: String) { lastStage = message; onLog?(message); onStage?(message) }
