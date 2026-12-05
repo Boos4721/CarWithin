@@ -803,6 +803,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         startButton.configuration?.image = UIImage(systemName: "play.fill")
         startButton.configuration?.imagePadding = 8
         startButton.configuration?.contentInsets = NSDirectionalEdgeInsets(top: 18, leading: 24, bottom: 18, trailing: 24)
+        startButton.accessibilityHint = CWL("根据当前设置启动或停止本机 CarPlay 接收服务")
         connectionDetailsButton.configuration = .bordered()
         connectionDetailsButton.setTitle("连接详情", for: .normal)
         connectionDetailsButton.isHidden = true
@@ -3449,6 +3450,8 @@ extension ReceiverViewController {
         keepAliveSwitch.addTarget(self, action: #selector(keepAliveChanged), for: .valueChanged)
         controlCenterKeepAliveSwitch.isOn = defaults.bool(forKey: "controlCenterKeepAlive")
         controlCenterKeepAliveSwitch.addTarget(self, action: #selector(controlCenterKeepAliveChanged), for: .valueChanged)
+        controlCenterKeepAliveSwitch.accessibilityLabel = CWL("锁屏控制常驻")
+        controlCenterKeepAliveSwitch.accessibilityHint = CWL("允许控制中心和快捷指令在锁屏时请求启停投屏；开启会增加耗电")
         ZeehoFivePreferences.migrate(defaults)
         zeehoFiveVariantControl.selectedSegmentIndex = (ZeehoFiveVariant(rawValue: defaults.integer(forKey: "zeehoFiveVariant")) ?? .sePlus).rawValue
         zeehoFiveVariantControl.addTarget(self, action: #selector(zeehoFiveVariantChanged), for: .valueChanged)

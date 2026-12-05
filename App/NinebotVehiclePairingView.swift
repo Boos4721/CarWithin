@@ -70,7 +70,11 @@ struct NinebotVehiclePairingView: View {
                 set: { connection.setHandlebarMediaKeysEnabled($0) }
             ))
             .disabled(locked)
-            Text("启用后会向已配对车辆发送播放状态和曲目信息以激活按键上报。上一曲/下一曲用于左右移动 CarPlay 焦点，音量＋/－用于上下移动焦点，单击播放/暂停键选中当前按钮，双击回到 CarPlay 主页，长按呼出 Siri。长按呼出 Siri 需要车辆固件持续上报按键。仅适用于已验证的车型和固件。")
+            Label("按键映射", systemImage: "steeringwheel")
+                .font(.subheadline.weight(.semibold))
+            Text("上一曲 / 下一曲：左右移动焦点\n音量＋ / 音量－：上下移动焦点\n单击播放键：选择　·　双击：回到主页\n长按播放键：呼出 Siri")
+                .font(.footnote)
+            Text("启用后会向车辆发送媒体状态以激活按键上报。长按 Siri 需要车辆固件持续上报按键；功能仅适用于已验证的车型和固件。")
                 .font(.footnote).foregroundStyle(.secondary)
         }
     }
@@ -78,9 +82,9 @@ struct NinebotVehiclePairingView: View {
     private var statusSection: some View {
         Section {
             Label(connection.presentation.title, systemImage: stateSymbol)
-                .foregroundStyle(connection.readyForButtonPress ? Color.green : Color.primary)
+                .foregroundStyle(stateColor)
                 .font(.headline)
-                .foregroundStyle(connection.phase == .failed || connection.phase == .unavailable ? Color.orange : Color.primary)
+                .accessibilityAddTraits(.isHeader)
             if let name = connection.attemptName { Text("当前操作：" + name).font(.subheadline) }
             Text(connection.status).font(.subheadline).foregroundStyle(.secondary)
             if connection.isDisconnecting {
@@ -361,6 +365,12 @@ struct NinebotVehiclePairingView: View {
         if connection.phase == .paired { return "checkmark.shield.fill" }
         if connection.readyForButtonPress { return "hand.tap.fill" }
         return "scooter"
+    }
+
+    private var stateColor: Color {
+        if connection.phase == .failed || connection.phase == .unavailable { return .orange }
+        if connection.phase == .paired || connection.readyForButtonPress { return .green }
+        return .primary
     }
 
     private func stepSymbol(_ step: NinebotPairingPresentation.Step, current: NinebotPairingPresentation.Step) -> String {
