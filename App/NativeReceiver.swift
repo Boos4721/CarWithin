@@ -619,6 +619,7 @@ final class NativeReceiver {
             return RTSPResponse(body: body, contentType: "application/x-apple-binary-plist")
         case ("RECORD", _):
             guard state.media != nil else { throw ProtocolError.malformed("在 SETUP 前收到 RECORD") }
+            state.media?.receivedRecord()
             log("已接受 CarPlay RECORD，正在等待视频")
             connectionProgress("CarPlay 会话已开始，正在等待首帧视频")
             return RTSPResponse()

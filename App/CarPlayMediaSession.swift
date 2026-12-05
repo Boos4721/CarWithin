@@ -37,6 +37,8 @@ final class CarPlayMediaSession {
     private let hevc: Bool
     private var eventCipher: ControlCipher?
     private var eventParser = RTSPParser(allowResponses: true)
+    private var hasReceivedRecord = false
+    private var hasRequestedMainScreen = false
     private var screen: ScreenStream?
     private var screenConnectionID: UInt64?
     private var cseq = 0
@@ -250,6 +252,7 @@ final class CarPlayMediaSession {
         }
         connection.start()
         flushNightMode()
+        requestMainScreenIfNeeded()
         armFirstVideoRecovery()
     }
     var hasEventChannel: Bool { event != nil && eventCipher != nil }
@@ -287,6 +290,32 @@ final class CarPlayMediaSession {
     /// Asks the iPhone to encode an IDR/IRAP picture now. CarPlay only sends one keyframe at stream
     /// start, so every decoder recovery and every late browser viewer depends on this command.
     func requestKeyFrame() -> Bool { sendCommand(["type": "forceKeyFrame"], label: CWL("关键帧请求")) }
+    /// The receiver needs the main screen resource before iOS will open media stream 110.
+    /// Request it once per media session; `modesChanged` reports the resulting ownership.
+    func receivedRecord() {
+        hasReceivedRecord = true
+        requestMainScreenIfNeeded()
+    }
+    private func requestMainScreenIfNeeded() {
+        guard hasReceivedRecord, !hasRequestedMainScreen else { return }
+        let request: [String: Any] = [
+            "type": "changeModes",
+            "params": [
+                "resources": [[
+                    "resourceID": 1,
+                    "transferType": 1,
+                    "transferPriority": 500,
+                    "takeConstraint": 100,
+                    "borrowConstraint": 100,
+                    "unborrowConstraint": 100
+                ]],
+                "reasonStr": "CarWithin video focus"
+            ]
+        ]
+        guard sendCommand(request, label: CWL("主屏幕资源请求")) else { return }
+        hasRequestedMainScreen = true
+        onLog?(CWL("已请求 CarPlay 主屏幕资源，等待资源状态更新"))
+    }
     /// Car-initiated command on the encrypted event channel (same framing as HID reports).
     private func sendCommand(_ command: [String: Any], label: String) -> Bool {
         guard let event, let eventCipher else { return false }
