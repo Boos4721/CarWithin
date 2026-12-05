@@ -89,6 +89,7 @@ final class NinebotOutput {
         private var startupDeadline = 0.0
         private var startupCompletion: ((Result<Void, Error>) -> Void)?
         private var waitingForPorts = false
+        private var waitingForNetwork = false
         private var localAddress = ""
         private var targetAddress = ""
         private var networkRecoverySince: Double?
@@ -145,7 +146,9 @@ final class NinebotOutput {
         func start(_ local: String, _ target: String, onPrepared: @escaping (Result<Void, Error>) -> Void) {
             guard active else { return }
             localAddress = local; targetAddress = target
-            startupDeadline = ProcessInfo.processInfo.systemUptime + 10
+            // iOS can publish the hotspot's Wi-Fi address before the route to the
+            // instrument is usable. Keep setup alive while that route settles.
+            startupDeadline = ProcessInfo.processInfo.systemUptime + 15
             startupCompletion = onPrepared
             prepareChannels()
         }
@@ -166,7 +169,9 @@ final class NinebotOutput {
                 guard active else { channels.close(); close(); return }
                 self.channels = channels
                 if waitingForPorts { onLog("本机投屏端口已释放，继续启动 CarPlay") }
+                if waitingForNetwork { onLog("九号 Wi-Fi 路由已就绪，继续启动 CarPlay") }
                 waitingForPorts = false
+                waitingForNetwork = false
                 onLog("九号投屏端口 5012/5013 已就绪，已发送首个控制握手")
                 report("投屏通道已准备，等待仪表回应…", phase: .ready)
                 switch mode {
@@ -191,12 +196,31 @@ final class NinebotOutput {
                 let retry = DispatchWorkItem { [weak self] in self?.prepareChannels() }
                 startupRetry = retry
                 queue.asyncAfter(deadline: .now() + 0.5, execute: retry)
+            } catch let error as NinebotSocketError
+                where (error.isNetworkUnavailable || error.isTransient) && ProcessInfo.processInfo.systemUptime < startupDeadline {
+                guard active else { close(); return }
+                refreshStartupWiFiAddress()
+                if !waitingForNetwork {
+                    waitingForNetwork = true
+                    onLog("九号仪表 Wi-Fi 路由尚未就绪，正在等待恢复后重试握手：\(error.localizedDescription)")
+                }
+                report("正在等待九号 Wi-Fi 路由就绪…", phase: .recovering)
+                let retry = DispatchWorkItem { [weak self] in self?.prepareChannels() }
+                startupRetry = retry
+                queue.asyncAfter(deadline: .now() + 0.5, execute: retry)
             } catch {
                 guard active else { close(); return }
                 let completion = startupCompletion; startupCompletion = nil
                 fail(error)
                 completion?(.failure(error))
             }
+        }
+
+        private func refreshStartupWiFiAddress() {
+            guard let currentAddress = ReceiverConfiguration.wifiIPv4Address(),
+                  currentAddress != localAddress else { return }
+            onLog("九号 Wi-Fi 地址已变化：\(localAddress) → \(currentAddress)，将用新地址重建投屏通道")
+            localAddress = currentAddress
         }
 
         private var active: Bool { lock.withLock { !cancelled } }
