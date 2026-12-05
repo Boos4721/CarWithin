@@ -258,7 +258,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             ninebotPlayPauseLastEventAt = now
             pendingNinebotPlayPause?.cancel()
             let task = DispatchWorkItem { [weak self] in
-                guard let self, self.ninebotPlayPauseLastEventAt == now else { return }
+                guard let self, self.running, self.ninebotPlayPauseLastEventAt == now else { return }
                 self.finishNinebotPlayPause()
             }
             pendingNinebotPlayPause = task
@@ -291,6 +291,14 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         if held && repeats >= 2 { receiver.press(.siri) }
         else if repeats >= 1 { receiver.press(.home) }
         else { receiver.press(.select) }
+    }
+
+    private func cancelPendingNinebotPlayPause() {
+        pendingNinebotPlayPause?.cancel()
+        pendingNinebotPlayPause = nil
+        ninebotPlayPauseStartedAt = nil
+        ninebotPlayPauseLastEventAt = nil
+        ninebotPlayPauseRepeatCount = 0
     }
 
     private func updateZeehoStatus(_ message: String) {
@@ -2927,6 +2935,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     }
 
     private func stop(preserveDiagnostics: Bool = false, keepVehicleNavigation: Bool = false, showBMSSummary: Bool = false) {
+        cancelPendingNinebotPlayPause()
         if !keepVehicleNavigation { stopVehicleProjection() }
         connectionFailure = nil
         if !preserveDiagnostics { recordConnection(.stopped, "连接已停止") }
