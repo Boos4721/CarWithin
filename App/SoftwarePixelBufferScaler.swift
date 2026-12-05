@@ -34,6 +34,10 @@ final class SoftwarePixelBufferScaler {
         if sourceWidth == width, sourceHeight == height { return source }
 
         let destination = try makeBuffer(width: width, height: height)
+        let factor = min(Double(width) / Double(sourceWidth), Double(height) / Double(sourceHeight))
+        let scaledWidth = min(width, max(1, Int((Double(sourceWidth) * factor).rounded())))
+        let scaledHeight = min(height, max(1, Int((Double(sourceHeight) * factor).rounded())))
+        let originX = (width - scaledWidth) / 2, originY = (height - scaledHeight) / 2
         guard CVPixelBufferLockBaseAddress(source, .readOnly) == kCVReturnSuccess else { throw ScalingError.lockFailed }
         defer { CVPixelBufferUnlockBaseAddress(source, .readOnly) }
         guard CVPixelBufferLockBaseAddress(destination, []) == kCVReturnSuccess else { throw ScalingError.lockFailed }
@@ -44,17 +48,23 @@ final class SoftwarePixelBufferScaler {
         let sourceRowBytes = CVPixelBufferGetBytesPerRow(source)
         let destinationRowBytes = CVPixelBufferGetBytesPerRow(destination)
         guard sourceRowBytes >= sourceWidth * 4, destinationRowBytes >= width * 4 else { throw ScalingError.lockFailed }
-        // Opaque black letterbox; the scaled BGRA image is copied into the centered rectangle.
-        var blackPixel: UInt32 = 0xFF00_0000
-        for row in 0..<height {
-            let address = destinationBase.advanced(by: row * destinationRowBytes)
-            memset_pattern4(address, &blackPixel, width * 4)
+        // Clear only the letterbox. The scaled region is overwritten immediately by vImage.
+        if originX > 0 || originY > 0 {
+            var blackPixel: UInt32 = 0xFF00_0000
+            for row in 0..<height {
+                let address = destinationBase.advanced(by: row * destinationRowBytes)
+                if row < originY || row >= originY + scaledHeight {
+                    memset_pattern4(address, &blackPixel, width * 4)
+                } else {
+                    if originX > 0 { memset_pattern4(address, &blackPixel, originX * 4) }
+                    let rightWidth = width - originX - scaledWidth
+                    if rightWidth > 0 {
+                        memset_pattern4(address.advanced(by: (originX + scaledWidth) * 4), &blackPixel, rightWidth * 4)
+                    }
+                }
+            }
         }
 
-        let factor = min(Double(width) / Double(sourceWidth), Double(height) / Double(sourceHeight))
-        let scaledWidth = min(width, max(1, Int((Double(sourceWidth) * factor).rounded())))
-        let scaledHeight = min(height, max(1, Int((Double(sourceHeight) * factor).rounded())))
-        let originX = (width - scaledWidth) / 2, originY = (height - scaledHeight) / 2
         var sourceBuffer = vImage_Buffer(data: sourceBase,
             height: vImagePixelCount(sourceHeight), width: vImagePixelCount(sourceWidth), rowBytes: sourceRowBytes)
         var destinationBuffer = vImage_Buffer(data: destinationBase.advanced(by: originY * destinationRowBytes + originX * 4),
