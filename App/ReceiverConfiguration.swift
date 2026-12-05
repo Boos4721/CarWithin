@@ -117,7 +117,12 @@ struct ReceiverConfiguration {
     }
 
     static func wifiIPv4Address() -> String? {
-        localIPv4Addresses(interface: "en0").first
+        // en0 is the normal iOS Wi-Fi interface. Some TrollStore/jailbroken
+        // environments expose the active Wi-Fi interface under another en* name.
+        for interface in ["en0", "en1", "en2", "en3"] {
+            if let address = localIPv4Addresses(interface: interface).first { return address }
+        }
+        return nil
     }
 
     static func localIPv4Addresses(interface: String? = nil) -> [String] {
@@ -138,7 +143,7 @@ struct ReceiverConfiguration {
                 let value = String(cString: host)
                 // Link-local IPv4 is valid on isolated instrument hotspots without DHCP.
                 // Keep it: rejecting 169.254.x.x leaves startup waiting forever despite Wi-Fi association.
-                if interface != nil && value.hasPrefix("0.") { continue }
+                if interface != nil && (value.hasPrefix("0.") || value == "255.255.255.255") { continue }
                 if name == "en0" { result.insert(value, at: 0) }
                 else { result.append(value) }
             }
