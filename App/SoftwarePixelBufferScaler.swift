@@ -45,11 +45,10 @@ final class SoftwarePixelBufferScaler {
         let destinationRowBytes = CVPixelBufferGetBytesPerRow(destination)
         guard sourceRowBytes >= sourceWidth * 4, destinationRowBytes >= width * 4 else { throw ScalingError.lockFailed }
         // Opaque black letterbox; the scaled BGRA image is copied into the centered rectangle.
+        var blackPixel: UInt32 = 0xFF00_0000
         for row in 0..<height {
             let address = destinationBase.advanced(by: row * destinationRowBytes)
-            memset(address, 0, width * 4)
-            let pixels = address.assumingMemoryBound(to: UInt8.self)
-            for column in 0..<width { pixels[column * 4 + 3] = 255 }
+            memset_pattern4(address, &blackPixel, width * 4)
         }
 
         let factor = min(Double(width) / Double(sourceWidth), Double(height) / Double(sourceHeight))
