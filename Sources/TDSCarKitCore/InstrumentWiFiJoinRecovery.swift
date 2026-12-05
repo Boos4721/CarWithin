@@ -26,7 +26,7 @@ public struct InstrumentWiFiJoinReadiness {
         }
         guard bytes.count == 4 else { return false }
         return bytes[0] != 0 && bytes[0] != 127 && bytes[0] < 224 &&
-            !(bytes[0] == 169 && bytes[1] == 254) && address != "255.255.255.255"
+            address != "255.255.255.255"
     }
 }
 

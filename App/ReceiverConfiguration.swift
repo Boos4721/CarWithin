@@ -136,7 +136,9 @@ struct ReceiverConfiguration {
             var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
             if getnameinfo(address, socklen_t(address.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 {
                 let value = String(cString: host)
-                if interface != nil && (value.hasPrefix("169.254.") || value.hasPrefix("0.")) { continue }
+                // Link-local IPv4 is valid on isolated instrument hotspots without DHCP.
+                // Keep it: rejecting 169.254.x.x leaves startup waiting forever despite Wi-Fi association.
+                if interface != nil && value.hasPrefix("0.") { continue }
                 if name == "en0" { result.insert(value, at: 0) }
                 else { result.append(value) }
             }
