@@ -2,7 +2,7 @@ import Foundation
 
 /// Buttons CarWithin can press on the iPhone's behalf. Raw values are the browser message names.
 enum CarPlayControl: String, CaseIterable {
-    case home, back, select, knobPrevious, knobNext
+    case home, back, select, knobPrevious, knobNext, knobUp, knobDown
     case previous, playPause, next, volumeUp, volumeDown
     case siri, hookSwitch
 
@@ -13,6 +13,8 @@ enum CarPlayControl: String, CaseIterable {
         case .select: CWL("选择")
         case .knobPrevious: CWL("上一项")
         case .knobNext: CWL("下一项")
+        case .knobUp: CWL("上移")
+        case .knobDown: CWL("下移")
         case .previous: CWL("上一曲")
         case .playPause: CWL("播放/暂停")
         case .next: CWL("下一曲")
@@ -30,6 +32,8 @@ enum CarPlayControl: String, CaseIterable {
         case .select: "smallcircle.filled.circle"
         case .knobPrevious: "chevron.up"
         case .knobNext: "chevron.down"
+        case .knobUp: "arrow.up"
+        case .knobDown: "arrow.down"
         case .previous: "backward.fill"
         case .playPause: "playpause.fill"
         case .next: "forward.fill"

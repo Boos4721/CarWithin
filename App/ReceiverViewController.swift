@@ -272,8 +272,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         case .playPause: return
         case .previous: control = .knobPrevious
         case .next: control = .knobNext
-        case .volumeUp: control = .volumeUp
-        case .volumeDown: control = .volumeDown
+        case .volumeUp: control = .knobUp
+        case .volumeDown: control = .knobDown
         }
         receiver.press(control)
     }
