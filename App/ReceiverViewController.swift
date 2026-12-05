@@ -86,6 +86,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private var canDetectWiFiName: Bool { (Bundle.main.object(forInfoDictionaryKey: "TDSWiFiNameDetection") as? String) == "YES" }
     /// The settings sheet while it is shown.
     private weak var settingsNavigation: UINavigationController?
+    private var controlObserver: ProjectionControlObserver?
     private weak var rootSettingsController: SettingsPageController?
     private var shortcutsLinkController: UIViewController?
     private let transportProbeButton = UIButton(type: .system)
@@ -502,6 +503,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private lazy var pictureInPicture = CarPlayPictureInPicture(surface: videoSurface)
     private let keepAlive = BackgroundKeepAlive()
     private let keepAliveSwitch = UISwitch()
+    private let controlCenterKeepAliveSwitch = UISwitch()
     private let headUnitOutput = ChoiceMenu(items: HeadUnitOutput.menuOrder.map(\.title))
     private enum HeadUnitOutput: Int {
         // Persisted IDs 0–7 stay fixed. Five-inch is 8; legacy AE2 ID 9 migrates to it.
@@ -633,7 +635,12 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     override var prefersHomeIndicatorAutoHidden: Bool { fullscreenContainer != nil }
     private var displayedVideo = false
     private var identity: AccessoryIdentity?
-    private var running = false
+    private var running = false {
+        didSet {
+            ProjectionControlBridge.requestedRunning = running
+            ProjectionControlBridge.reloadControl()
+        }
+    }
     private var checkingForUpdates = false
     private var updateCheckTask: Task<Void, Never>?
     private var updateTimer: Timer?
@@ -1250,6 +1257,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             }
         }
         wifiPathMonitor.start(queue: DispatchQueue(label: "CarWithin.wifiPath"))
+        controlObserver = ProjectionControlObserver { [weak self] in self?.applyControlRequest() }
         ninebotAutoConnectSwitch.isOn = UserDefaults.standard.bool(forKey: "ninebotAutoConnect")
         ninebotAutoConnectSwitch.addTarget(self, action: #selector(ninebotAutoConnectChanged), for: .valueChanged)
         ninebotCurrentWiFiSwitch.isOn = UserDefaults.standard.bool(forKey: "ninebotCurrentWiFi")
@@ -1680,6 +1688,14 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         UserDefaults.standard.set(keepAliveSwitch.isOn, forKey: "backgroundKeepAlive")
         if !keepAliveSwitch.isOn { keepAlive.stop() }
         else if running, UIApplication.shared.applicationState == .active { keepAlive.start() }
+    }
+    @objc private func controlCenterKeepAliveChanged() {
+        UserDefaults.standard.set(controlCenterKeepAliveSwitch.isOn, forKey: "controlCenterKeepAlive")
+        if controlCenterKeepAliveSwitch.isOn, UIApplication.shared.applicationState != .active, !running {
+            keepAlive.start()
+        } else if !controlCenterKeepAliveSwitch.isOn, !running, !keepAliveSwitch.isOn {
+            keepAlive.stop()
+        }
     }
     @objc private func appearanceChanged() {
         UserDefaults.standard.set(appearanceControl.selectedSegmentIndex, forKey: "carPlayAppearance")
@@ -2846,6 +2862,15 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         beginVehicleProjection()
     }
 
+    private func applyControlRequest() {
+        let wanted = ProjectionControlBridge.requestedRunning
+        if wanted {
+            if !running, !waitingForNetwork { toggleReceiver() }
+        } else if running || waitingForNetwork {
+            stop()
+        }
+    }
+
     @discardableResult
     private func beginVehicleProjection() -> Bool {
         guard supportsNinebotVehicle, ninebotVehicle.garage.selected != nil else { return false }
@@ -3151,6 +3176,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         carLifeAddressField.isEnabled = value
     }
     @objc private func willResignActive() {
+        if controlCenterKeepAliveSwitch.isOn, !running { keepAlive.start() }
         guard running else { return }
         // Normally already running; retry if foreground activation failed.
         if keepAliveSwitch.isOn { keepAlive.start() }
@@ -3167,6 +3193,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         pictureInPicture.awaitAutomaticStart()
     }
     @objc private func becameActive() {
+        if !running, controlCenterKeepAliveSwitch.isOn, !keepAliveSwitch.isOn { keepAlive.stop() }
         refreshNetworkAddresses()
         attemptNinebotAutoConnect()
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
@@ -3420,6 +3447,8 @@ extension ReceiverViewController {
         pictureInPictureTiming.addTarget(self, action: #selector(pictureInPictureTimingChanged), for: .valueChanged)
         keepAliveSwitch.isOn = defaults.object(forKey: "backgroundKeepAlive") as? Bool ?? true
         keepAliveSwitch.addTarget(self, action: #selector(keepAliveChanged), for: .valueChanged)
+        controlCenterKeepAliveSwitch.isOn = defaults.bool(forKey: "controlCenterKeepAlive")
+        controlCenterKeepAliveSwitch.addTarget(self, action: #selector(controlCenterKeepAliveChanged), for: .valueChanged)
         ZeehoFivePreferences.migrate(defaults)
         zeehoFiveVariantControl.selectedSegmentIndex = (ZeehoFiveVariant(rawValue: defaults.integer(forKey: "zeehoFiveVariant")) ?? .sePlus).rawValue
         zeehoFiveVariantControl.addTarget(self, action: #selector(zeehoFiveVariantChanged), for: .valueChanged)
@@ -4059,8 +4088,9 @@ extension ReceiverViewController {
             [SettingsSection([
                 .page("声音输出", icon: ("speaker.wave.2.fill", .systemOrange), detail: { [unowned self] in self.soundOutput.title }) { [unowned self] in self.soundPage() }
             ]),
-            SettingsSection("后台与画中画", footer: "锁屏前，请在 iPhone「设置 › 通用 › CarPlay › CarWithin」中打开「锁定时允许 CarPlay」。后台运行会增加耗电。画中画只显示实时画面。", [
+            SettingsSection("后台与画中画", footer: "锁屏控制需要 App 保持运行。开启常驻会增加耗电；控制中心按钮需要 iOS 18 或更新版本。画中画只显示实时画面。", [
                 .control("锁屏与后台继续运行", icon: ("lock.fill", .systemPurple), self.keepAliveSwitch),
+                .control("锁屏控制常驻", icon: ("bolt.horizontal.circle.fill", .systemOrange), self.controlCenterKeepAliveSwitch),
                 .control("画中画开启时机", icon: ("pip.fill", .systemIndigo), self.pictureInPictureTiming)
             ])]
         }

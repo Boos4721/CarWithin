@@ -3,8 +3,7 @@ import ActivityKit
 import SwiftUI
 import WidgetKit
 
-@main
-struct ProjectionWidget: Widget {
+struct ProjectionLiveActivityWidget: Widget {
     private func label(_ phase: ProjectionActivity.Phase) -> LocalizedStringKey {
         switch phase {
         case .battery: "Battery status"
@@ -67,12 +66,25 @@ struct ProjectionWidget: Widget {
         }
     }
 }
+@main
+struct ProjectionWidgetBundle: WidgetBundle {
+    var body: some Widget {
+        ProjectionLiveActivityWidget()
+        if #available(iOS 18.0, *) {
+            ProjectionControl()
+        }
+    }
+}
 #else
 import SwiftUI
 import WidgetKit
 
-@main
-struct ProjectionWidget: Widget {
+struct ProjectionEmptyWidget: Widget {
     var body: some WidgetConfiguration { EmptyWidgetConfiguration() }
+}
+
+@main
+struct ProjectionWidgetBundle: WidgetBundle {
+    var body: some Widget { ProjectionEmptyWidget() }
 }
 #endif

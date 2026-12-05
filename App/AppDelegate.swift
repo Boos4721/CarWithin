@@ -48,6 +48,10 @@ struct CarWithinShortcuts: AppShortcutsProvider {
                     shortTitle: "启动 CarPlay", systemImageName: "carplay")
         AppShortcut(intent: StopCarPlayIntent(), phrases: ["在 \(.applicationName) 停止本机 CarPlay"],
                     shortTitle: "停止 CarPlay", systemImageName: "stop.circle")
+        AppShortcut(intent: StartProjectionShortcutIntent(), phrases: ["用 \(.applicationName) 锁屏启动投屏"],
+                    shortTitle: "锁屏启动投屏", systemImageName: "car.fill")
+        AppShortcut(intent: StopProjectionShortcutIntent(), phrases: ["用 \(.applicationName) 锁屏停止投屏"],
+                    shortTitle: "锁屏停止投屏", systemImageName: "car.slash")
     }
 }
 #endif

@@ -67,13 +67,14 @@ for path in sorted(root.glob('App/BundledIdentity/*')):
     resource_builds.append(add('build:'+relative, f'isa = PBXBuildFile; fileRef = {ref};'))
 product = add('product', 'isa = PBXFileReference; explicitFileType = wrapper.application; path = TDSCarKit.app; sourceTree = BUILT_PRODUCTS_DIR;')
 widget_product = add('widget-product', 'isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; path = ProjectionWidget.appex; sourceTree = BUILT_PRODUCTS_DIR;')
-widget_path = 'ProjectionWidget/ProjectionWidget.swift'
-widget_ref = add('ref:'+widget_path, f'isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = {q(widget_path)}; sourceTree = "<group>";')
-refs.append(widget_ref)
-widget_builds = [
-    add('widget-build:'+widget_path, f'isa = PBXBuildFile; fileRef = {widget_ref};'),
-    add('widget-build:App/ProjectionActivity.swift', f'isa = PBXBuildFile; fileRef = {uid("ref:App/ProjectionActivity.swift")};'),
-]
+widget_builds = []
+for path in sorted(root.glob('ProjectionWidget/*.swift')):
+    relative = str(path.relative_to(root))
+    ref = add('ref:'+relative, f'isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = {q(relative)}; sourceTree = "<group>";')
+    refs.append(ref)
+    widget_builds.append(add('widget-build:'+relative, f'isa = PBXBuildFile; fileRef = {ref};'))
+for shared in ['App/ProjectionControlBridge.swift', 'App/ProjectionActivity.swift']:
+    widget_builds.append(add('widget-build:'+shared, f'isa = PBXBuildFile; fileRef = {uid("ref:"+shared)};'))
 widget_loc_path = 'ProjectionWidget/Localizable.xcstrings'
 widget_loc = add('ref:'+widget_loc_path, f'isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = {q(widget_loc_path)}; sourceTree = "<group>";')
 refs.append(widget_loc)
@@ -94,7 +95,7 @@ common = {
 'IPHONEOS_DEPLOYMENT_TARGET':'16.0', 'MACOSX_DEPLOYMENT_TARGET':'13.3', 'TARGETED_DEVICE_FAMILY':'1,2',
 'SDKROOT':'iphoneos','SUPPORTED_PLATFORMS':'iphoneos iphonesimulator macosx', 'SUPPORTS_MACCATALYST':'YES',
 'SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD':'YES', 'DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER':'NO',
-'INFOPLIST_FILE':'App/Info.plist', 'GENERATE_INFOPLIST_FILE':'NO', 'ASSETCATALOG_COMPILER_APPICON_NAME':'AppIcon', 'CODE_SIGN_STYLE':'Automatic', 'CODE_SIGN_ENTITLEMENTS':'$(TDS_WIFI_ENTITLEMENTS)', 'TDS_WIFI_NAME_DETECTION':'NO',
+'INFOPLIST_FILE':'App/Info.plist', 'GENERATE_INFOPLIST_FILE':'NO', 'ASSETCATALOG_COMPILER_APPICON_NAME':'AppIcon', 'CODE_SIGN_STYLE':'Automatic', 'CODE_SIGN_ENTITLEMENTS':'App/CarWithin.entitlements', 'TDS_WIFI_NAME_DETECTION':'NO',
 'SWIFT_OBJC_BRIDGING_HEADER':'App/TDSCarKit-Bridging-Header.h',
 'HEADER_SEARCH_PATHS':'$(SRCROOT)/Sources/CTDSCarKitCrypto/include', 'CLANG_ENABLE_MODULES':'YES',
 'CLANG_ENABLE_OBJC_ARC':'YES',
@@ -125,6 +126,7 @@ for name in ['Debug', 'Release']:
         'MACOSX_DEPLOYMENT_TARGET': '13.3', 'SUPPORTS_MACCATALYST': 'YES',
         'DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER': 'NO', 'TARGETED_DEVICE_FAMILY': '1,2',
         'APPLICATION_EXTENSION_API_ONLY': 'YES', 'CODE_SIGN_STYLE': 'Automatic',
+        'CODE_SIGN_ENTITLEMENTS': 'App/CarWithin.entitlements',
         'DEVELOPMENT_TEAM': team, 'SKIP_INSTALL': 'YES',
         'GENERATE_INFOPLIST_FILE': 'YES', 'INFOPLIST_FILE': 'ProjectionWidget/Info.plist',
         'MARKETING_VERSION': app_version['CFBundleShortVersionString'], 'CURRENT_PROJECT_VERSION': app_version['CFBundleVersion'],
