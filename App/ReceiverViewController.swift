@@ -115,6 +115,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     }
     private var networkRestartCount = 0
     private var localStartupID: UUID?
+    private var airPlayServiceRegistered = false
+    private var pendingAccessoryStart: (() -> Void)?
     private let aspectRatioControl = ChoiceMenu(items: [CWL("预设比例")] + ReceiverConfiguration.aspectRatios.map(\.title))
     private let resolutionControl = ChoiceMenu(items: ReceiverConfiguration.resolutions.map { "\($0.label)（\($0.width)×\($0.height)）" })
     private let frameRateControl = ChoiceMenu(items: [CWL("自动"), "30 FPS", "60 FPS"])
@@ -1064,6 +1066,14 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             stack.widthAnchor.constraint(lessThanOrEqualToConstant: 720)
         ])
         receiver.onLog = { [weak self] in self?.lastReceiverMessage = $0; self?.log($0) }
+        receiver.onAirPlayServiceRegistered = { [weak self] in
+            guard let self, self.running else { return }
+            self.airPlayServiceRegistered = true
+            guard let pending = self.pendingAccessoryStart else { return }
+            self.pendingAccessoryStart = nil
+            self.log(CWL("AirPlay Bonjour 服务已注册，现在创建 iAP2 配件端点"))
+            pending()
+        }
         bluetooth.onLog = { [weak self] in self?.log($0) }
         receiver.onControlConnected = { [weak self] in
             guard let self, self.running else { return }
@@ -2812,11 +2822,22 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             UIApplication.shared.isIdleTimerDisabled = true
             let startupID = UUID()
             localStartupID = startupID
+            airPlayServiceRegistered = false
+            pendingAccessoryStart = nil
             receiver.onListening = { [weak self] port in
                 guard let self, self.running, self.localStartupID == startupID else { return }
                 var live = config; live.port = port
                 self.controlBrowser.start()
-                self.sameDevice.start(configuration: live, identity: identity)
+                let beginAccessory = { [weak self] in
+                    guard let self, self.running, self.localStartupID == startupID else { return }
+                    self.sameDevice.start(configuration: live, identity: identity)
+                }
+                if ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 16 && !self.airPlayServiceRegistered {
+                    self.pendingAccessoryStart = beginAccessory
+                    self.log(CWL("iOS 16 兼容：等待 _airplay._tcp Bonjour 注册后再启动 iAP2"))
+                } else {
+                    beginAccessory()
+                }
             }
             prepareExternalOutput(configuration: config)
             receiver.onNinebotNavigationRecovery = { [weak ninebotVehicle] in
@@ -2976,6 +2997,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         instrumentAutoStartGeneration = UUID()
         instrumentAutoStartSuppressed = instrumentAutoStartEndpoint()?.key
         localStartupID = nil
+        airPlayServiceRegistered = false
+        pendingAccessoryStart = nil
         networkStartupTask?.cancel()
         networkStartupTask = nil
         waitingForNetwork = false

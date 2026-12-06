@@ -196,18 +196,7 @@ final class SameDeviceProbe {
         case 0x1d00: try send(AccessoryMessages.identification(name: configuration.name, deviceID: configuration.deviceID))
         case 0x1d02:
             identified = true
-            if expectsLocalControl && ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 16 {
-                // iOS 16.5 may delay the Bonjour availability notification (0x4300).
-                // Use the compatibility path described by CarWithin-ios16fix.
-                try requestSession(configuration)
-                requested = true
-                startupDeadline?.didRequestSession()
-                stage(CWL("iOS 16 兼容：不等待 Bonjour 可用通知，已请求 CarPlay 会话"))
-                scheduleCurrentNetworkFallback(configuration)
-                scheduleLocalSessionRetries(configuration)
-            } else {
-                stage(CWL("iOS 已接受配件识别，正在等待 CarPlay 可用通知"))
-            }
+            stage(CWL("iOS 已接受配件识别，正在等待 CarPlay 可用通知"))
         case 0x1d03:
             let rejected = message.parameters.map { String(format: "%04X:%@", $0.id, $0.value.prefix(32).map { String(format: "%02X", $0) }.joined()) }.joined(separator: ",")
             finish(CWL("iOS 拒绝了配件识别（0x1D03）：{1}", [String(describing: rejected)]))
