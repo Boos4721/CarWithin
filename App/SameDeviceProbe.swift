@@ -19,6 +19,10 @@ final class SameDeviceProbe {
     private var requested = false
     private var controlConnected = false
     private var wifiBootstrapFallbackAttempts = 0
+    private var bonjourReady = false
+    private var bonjourAt: TimeInterval?
+    private var pendingStart: ReceiverConfiguration?
+    private var startDelayScheduled = false
     private var expectsLocalControl = true
     private var wiFiBootstrap: CarPlayWiFiBootstrap?
     private var startupDeadline: CarPlayStartupDeadline?
@@ -32,6 +36,7 @@ final class SameDeviceProbe {
         stop(); active = true; self.identity = identity; self.configuration = configuration
         self.expectsLocalControl = expectsLocalControl
         wifiBootstrapFallbackAttempts = 0
+        bonjourReady = false; bonjourAt = nil; pendingStart = nil; startDelayScheduled = false
         let run = generation
         transport.onData = { [weak self] data in self?.receive(data) }
         do {
@@ -87,6 +92,13 @@ final class SameDeviceProbe {
         startupDeadline?.didReceiveControlRequest(at: ProcessInfo.processInfo.systemUptime)
         stage("CarPlay 控制连接已建立，正在协商会话")
     }
+    func bonjourDidRegister() {
+        guard active else { return }
+        if bonjourAt == nil { bonjourAt = ProcessInfo.processInfo.systemUptime }
+        bonjourReady = true
+        guard let configuration = pendingStart else { return }
+        scheduleStart(configuration, generation: generation)
+    }
     func didProgressControl(_ message: String) {
         guard active, startupTimer != nil else { return }
         stage(message)
@@ -111,6 +123,36 @@ final class SameDeviceProbe {
     private func requestSession(_ configuration: ReceiverConfiguration) throws {
         try send(AccessoryMessages.startSession(address: configuration.address, port: configuration.port,
             deviceID: configuration.deviceID, wifi: wiFiBootstrap?.wifi))
+    }
+    private func scheduleStart(_ configuration: ReceiverConfiguration, generation run: UUID) {
+        guard active, generation == run, !controlConnected, !requested else { return }
+        guard bonjourReady, let bonjourAt else { return }
+        let delay = bonjourAt + 2 - ProcessInfo.processInfo.systemUptime
+        guard delay > 0.05 else { beginStart(configuration, generation: run); return }
+        guard !startDelayScheduled else { return }
+        startDelayScheduled = true
+        onLog?(CWL("等待 AirPlay Bonjour 通告稳定后请求 CarPlay"))
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self else { return }
+            self.startDelayScheduled = false
+            self.beginStart(configuration, generation: run)
+        }
+    }
+    private func beginStart(_ configuration: ReceiverConfiguration, generation run: UUID) {
+        guard active, generation == run, !controlConnected, !requested else { return }
+        do { try requestSession(configuration) }
+        catch { finish(CWL("会话请求失败：{1}", [String(describing: error.localizedDescription)])); return }
+        requested = true; pendingStart = nil
+        startupDeadline?.didRequestSession()
+        stage(CWL("已请求在 {1}:{2} 启动 CarPlay，会话正在等待 TCP 连接", [String(describing: configuration.address), String(describing: configuration.port)]))
+        scheduleCurrentNetworkFallback(configuration)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+            guard let self, self.active, self.generation == run, !self.controlConnected else { return }
+            do {
+                self.onLog?(CWL("未建立 CarPlay TCP 连接，正在省略 Wi-Fi 参数组重试一次"))
+                try self.send(AccessoryMessages.startSession(address: configuration.address, port: configuration.port, deviceID: configuration.deviceID))
+            } catch { self.onLog?(CWL("省略 Wi-Fi 参数重试失败：{1}", [String(describing: error)])) }
+        }
     }
 
     private func scheduleCurrentNetworkFallback(_ configuration: ReceiverConfiguration, after delay: TimeInterval = 12) {
@@ -209,16 +251,8 @@ final class SameDeviceProbe {
                 }
             }
             if controlConnected || requested { return }
-            try requestSession(configuration)
-            if !requested && expectsLocalControl {
-                scheduleCurrentNetworkFallback(configuration)
-                scheduleLocalSessionRetries(configuration)
-            }
-            requested = true
-            startupDeadline?.didRequestSession()
-            stage(expectsLocalControl
-                ? CWL("已请求在 {1}:{2} 启动 CarPlay，会话正在等待 TCP 连接", [String(describing: configuration.address), String(describing: configuration.port)])
-                : CWL("已向 {1}（{2}:{3}）请求 CarPlay。请保持此 App 运行并查看 iPad 画面。", [String(describing: configuration.name), String(describing: configuration.address), String(describing: configuration.port)]))
+            pendingStart = configuration
+            scheduleStart(configuration, generation: generation)
         default: onLog?(String(format: CWL("未处理的配件消息 0x%04X"), message.id))
         }
     }

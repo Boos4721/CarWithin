@@ -2831,6 +2831,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                 let beginAccessory = { [weak self] in
                     guard let self, self.running, self.localStartupID == startupID else { return }
                     self.sameDevice.start(configuration: live, identity: identity)
+                    self.sameDevice.bonjourDidRegister()
                 }
                 if ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 16 && !self.airPlayServiceRegistered {
                     self.pendingAccessoryStart = beginAccessory
