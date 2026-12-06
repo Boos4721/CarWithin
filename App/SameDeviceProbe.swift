@@ -18,7 +18,6 @@ final class SameDeviceProbe {
     private var messageBytes = Data()
     private var requested = false
     private var controlConnected = false
-    private var wifiBootstrapFallbackAttempts = 0
     private var bonjourReady = false
     private var bonjourAt: TimeInterval?
     private var pendingStart: ReceiverConfiguration?
@@ -35,7 +34,6 @@ final class SameDeviceProbe {
     func start(configuration: ReceiverConfiguration, identity: AccessoryIdentity, expectsLocalControl: Bool = true) {
         stop(); active = true; self.identity = identity; self.configuration = configuration
         self.expectsLocalControl = expectsLocalControl
-        wifiBootstrapFallbackAttempts = 0
         bonjourReady = false; bonjourAt = nil; pendingStart = nil; startDelayScheduled = false
         let run = generation
         transport.onData = { [weak self] data in self?.receive(data) }
@@ -84,7 +82,6 @@ final class SameDeviceProbe {
         identity = nil; configuration = nil; messageBytes = Data(); sequence = 0x10; acknowledgement = 0
         wiFiBootstrap = nil
         session = 1; lastPayloadSequence = nil; linked = false; authenticated = false; identified = false; requested = false; controlConnected = false
-        wifiBootstrapFallbackAttempts = 0
     }
     func didConnectControl() {
         guard active, !controlConnected else { return }
@@ -145,38 +142,20 @@ final class SameDeviceProbe {
         requested = true; pendingStart = nil
         startupDeadline?.didRequestSession()
         stage(CWL("已请求在 {1}:{2} 启动 CarPlay，会话正在等待 TCP 连接", [String(describing: configuration.address), String(describing: configuration.port)]))
-        scheduleCurrentNetworkFallback(configuration)
+        for delay in [3.0, 7.0] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, self.active, self.generation == run, !self.controlConnected else { return }
+                let addresses = ReceiverConfiguration.localIPv4Addresses()
+                self.onLog?(CWL("仍未收到 CarPlay 控制连接；本机 IPv4：{1}",
+                    [String(describing: addresses.isEmpty ? CWL("无") : addresses.joined(separator: "、"))]))
+            }
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
             guard let self, self.active, self.generation == run, !self.controlConnected else { return }
             do {
                 self.onLog?(CWL("未建立 CarPlay TCP 连接，正在省略 Wi-Fi 参数组重试一次"))
                 try self.send(AccessoryMessages.startSession(address: configuration.address, port: configuration.port, deviceID: configuration.deviceID))
             } catch { self.onLog?(CWL("省略 Wi-Fi 参数重试失败：{1}", [String(describing: error)])) }
-        }
-    }
-
-    private func scheduleCurrentNetworkFallback(_ configuration: ReceiverConfiguration, after delay: TimeInterval = 12) {
-        guard let wiFiBootstrap,
-              wiFiBootstrap.usesCurrentNetwork || wiFiBootstrap.availableCredentials != nil,
-              wifiBootstrapFallbackAttempts < 2 else { return }
-        let run = generation
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-            guard let self, self.active, self.generation == run, !self.controlConnected else { return }
-            let wasUsingCurrentNetwork = self.wiFiBootstrap?.usesCurrentNetwork == true
-            let switched = wasUsingCurrentNetwork
-                ? self.wiFiBootstrap?.useFallbackCredentials() == true
-                : self.wiFiBootstrap?.useCurrentNetworkWithoutCredentials() == true
-            guard switched else {
-                self.finish("CarPlay 未建立控制连接。请确认已连接所选 Wi-Fi，并检查网络名称和密码后重试。")
-                return
-            }
-            self.wifiBootstrapFallbackAttempts += 1
-            self.stage(wasUsingCurrentNetwork
-                ? "复用当前 Wi-Fi 未建立 CarPlay 连接，正在改用已配置凭据重试"
-                : "已配置凭据未建立 CarPlay 连接，正在改为复用当前 Wi-Fi 重试")
-            do { try self.requestSession(configuration) }
-            catch { self.finish("Wi-Fi 配置回退失败：\(error.localizedDescription)"); return }
-            self.scheduleCurrentNetworkFallback(configuration, after: 12)
         }
     }
     private func stage(_ message: String) { lastStage = message; onLog?(message); onStage?(message) }
