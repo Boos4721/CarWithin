@@ -194,7 +194,20 @@ final class SameDeviceProbe {
         case 0xaa04: finish(CWL("iOS 拒绝了配件认证（0xAA04）"))
         case 0xaa05: authenticated = true; stage(CWL("iOS 已接受配件认证"))
         case 0x1d00: try send(AccessoryMessages.identification(name: configuration.name, deviceID: configuration.deviceID))
-        case 0x1d02: identified = true; stage(CWL("iOS 已接受配件识别，正在等待 CarPlay 可用通知"))
+        case 0x1d02:
+            identified = true
+            if expectsLocalControl && ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 16 {
+                // iOS 16.5 may delay the Bonjour availability notification (0x4300).
+                // Use the compatibility path described by CarWithin-ios16fix.
+                try requestSession(configuration)
+                requested = true
+                startupDeadline?.didRequestSession()
+                stage(CWL("iOS 16 兼容：不等待 Bonjour 可用通知，已请求 CarPlay 会话"))
+                scheduleCurrentNetworkFallback(configuration)
+                scheduleLocalSessionRetries(configuration)
+            } else {
+                stage(CWL("iOS 已接受配件识别，正在等待 CarPlay 可用通知"))
+            }
         case 0x1d03:
             let rejected = message.parameters.map { String(format: "%04X:%@", $0.id, $0.value.prefix(32).map { String(format: "%02X", $0) }.joined()) }.joined(separator: ",")
             finish(CWL("iOS 拒绝了配件识别（0x1D03）：{1}", [String(describing: rejected)]))
@@ -206,18 +219,11 @@ final class SameDeviceProbe {
                     onLog?(CWL("CarPlay 可用传输 {1}：{2}", [String(describing: group.id), String(describing: value)]))
                 }
             }
-            if controlConnected || (!expectsLocalControl && requested) { return }
+            if controlConnected || requested { return }
             try requestSession(configuration)
             if !requested && expectsLocalControl {
                 scheduleCurrentNetworkFallback(configuration)
-                let run = generation
-                for delay in [3.0, 6.0, 9.0] {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-                        guard let self, self.active, self.generation == run, !self.controlConnected else { return }
-                        do { try self.requestSession(configuration) }
-                        catch { self.finish(CWL("会话重试失败：{1}", [String(describing: error)])) }
-                    }
-                }
+                scheduleLocalSessionRetries(configuration)
             }
             requested = true
             startupDeadline?.didRequestSession()
@@ -225,6 +231,16 @@ final class SameDeviceProbe {
                 ? CWL("已请求在 {1}:{2} 启动 CarPlay，会话正在等待 TCP 连接", [String(describing: configuration.address), String(describing: configuration.port)])
                 : CWL("已向 {1}（{2}:{3}）请求 CarPlay。请保持此 App 运行并查看 iPad 画面。", [String(describing: configuration.name), String(describing: configuration.address), String(describing: configuration.port)]))
         default: onLog?(String(format: CWL("未处理的配件消息 0x%04X"), message.id))
+        }
+    }
+    private func scheduleLocalSessionRetries(_ configuration: ReceiverConfiguration) {
+        let run = generation
+        for delay in [3.0, 6.0, 9.0] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, self.active, self.generation == run, !self.controlConnected else { return }
+                do { try self.requestSession(configuration) }
+                catch { self.finish(CWL("会话重试失败：{1}", [String(describing: error.localizedDescription)])) }
+            }
         }
     }
 }
