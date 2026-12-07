@@ -4,396 +4,480 @@ import UIKit
 struct NinebotVehiclePairingView: View {
     @ObservedObject var connection: NinebotVehicleConnection
     let locked: Bool
-    @Environment(\.openURL) private var openURL
     @State private var vehicleToForget: NinebotVehicle?
     @State private var confirmsRemoval = false
-    @State private var deviceToConfirm: NinebotVehicleConnection.Device?
-    @State private var confirmsConnection = false
-    @State private var pairingToConfirm: NinebotPairingTarget?
-    @State private var confirmsPairing = false
-    @State private var vehicleToRename: NinebotVehicle?
-    @State private var showsRename = false
-    @State private var editedName = ""
-    @State private var showsOtherBluetooth = false
-    @State private var copiedScanDiagnostics = false
+
+    private var isNormalScanActive: Bool {
+        connection.isScanning && connection.canScan
+    }
+
+    private var showsCancelInStatusCard: Bool {
+        !locked && connection.isPairing && !isNormalScanActive
+    }
+
+    private var canEditVehicles: Bool {
+        !locked && connection.canChooseVehicle
+    }
+
+    private var isWorkingPhase: Bool {
+        switch connection.phase {
+        case .scanning, .connecting, .discovering, .preparing,
+             .authenticating, .starting, .reconnecting, .stopping:
+            return true
+        case .pairing:
+            return !connection.readyForButtonPress
+        case .idle, .needsPairing, .active, .unavailable, .failed:
+            return false
+        }
+    }
+
+    private var statusAccent: UIColor {
+        if connection.readyForButtonPress {
+            return .systemGreen
+        }
+        switch connection.phase {
+        case .active:
+            return .systemGreen
+        case .needsPairing, .reconnecting, .unavailable:
+            return .systemOrange
+        case .failed:
+            return .systemRed
+        case .scanning, .connecting, .discovering, .preparing,
+             .pairing, .authenticating, .starting, .stopping:
+            return .systemBlue
+        case .idle:
+            return connection.garage.selected == nil ? .systemGray : .systemBlue
+        }
+    }
+
+    private var headerTitle: String {
+        if let active = connection.activeVehicleName {
+            return active
+        }
+        return connection.garage.selected?.name ?? CWL("未选车辆")
+    }
+
+    private var headerSubtitle: String {
+        if locked {
+            return CWL("投屏运行中 · 停止后可修改")
+        }
+        if connection.readyForButtonPress {
+            return CWL("请短按一下车上的 P 键确认")
+        }
+        if connection.canBeginPairing {
+            return CWL("蓝牙已连接 · 等待建立配对")
+        }
+        switch connection.phase {
+        case .scanning:
+            return CWL("正在搜索附近的九号车辆")
+        case .connecting, .discovering, .preparing:
+            return CWL("正在与车辆建立蓝牙握手")
+        case .needsPairing:
+            return CWL("蓝牙已连接 · 等待建立配对")
+        case .pairing:
+            return CWL("等待车机就绪（约 5–8 秒）· 先别按 P 键")
+        case .authenticating:
+            return CWL("正在验证本机配对密钥")
+        case .reconnecting:
+            return CWL("正在自动重连车辆")
+        case .starting:
+            return CWL("正在开启仪表导航")
+        case .active:
+            return CWL("仪表导航已开启")
+        case .stopping:
+            return CWL("正在停止仪表导航")
+        case .unavailable:
+            return CWL("蓝牙暂不可用")
+        case .failed:
+            return CWL("连接或认证未完成")
+        case .idle:
+            if let selected = connection.garage.selected {
+                return CWL("自动连接 · 蓝牙广播 v{1}", [String(selected.protocolVersion)])
+            }
+            return CWL("暂未选择自动连接车辆")
+        }
+    }
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { _ in
-            content(now: ProcessInfo.processInfo.systemUptime)
-        }
-        .onDisappear { if !locked { connection.cancelPairing() } }
-        .confirmationDialog("删除本机配对记录？", isPresented: $confirmsRemoval, titleVisibility: .visible,
-                            presenting: vehicleToForget) { vehicle in
-            Button("删除 \(vehicle.title)", role: .destructive) { connection.forgetVehicle(vehicle.id) }
-        } message: { _ in
-            Text("仅删除这台设备上的车辆记录和蓝牙密钥，不删除车辆官方账号绑定；其他车辆的记录保留。")
-        }
-        .alert("核对连接目标", isPresented: $confirmsConnection, presenting: deviceToConfirm) { device in
-            Button("确认并连接") { if !locked { connection.connectForPairing(device) } }
-            Button("取消", role: .cancel) {}
-        } message: { device in
-            Text("蓝牙名称：\(device.name)\n本机识别码：\(device.shortID)\n请先与自己的车辆核对。名称、信号和广播识别只能辅助判断；识别码不是车架号或蓝牙 MAC 地址。")
-        }
-        .alert("向这台车发送配对请求？", isPresented: $confirmsPairing, presenting: pairingToConfirm) { target in
-            Button("发送请求") { if !locked { connection.beginPairing(confirmedTarget: target) } }
-            Button("取消", role: .cancel) {}
-        } message: { target in
-            Text("蓝牙名称：\(target.bluetoothName)\n本机识别码：\(target.id.uuidString.suffix(6))\n确认后先等「车机已就绪」，再短按自己车辆上的 P 键，等待身份认证完成。")
-        }
-        .alert("车辆显示名称", isPresented: $showsRename) {
-            TextField("最多 40 字，留空恢复蓝牙名称", text: $editedName)
-            Button("保存") {
-                if !locked, let vehicle = vehicleToRename { connection.renameVehicle(vehicle.id, to: editedName) }
-            }
-            Button("取消", role: .cancel) {}
-        } message: { Text("仅修改本机显示名称，原蓝牙名称继续用于车辆认证。") }
-
-    }
-
-    private func content(now: TimeInterval) -> some View {
         Form {
-            statusSection
-            handlebarMediaSection
-            progressSection
-            finderSection
-            successSection
-            pairingControls(now: now)
-            scanDiagnosticsSection(now: now)
-            savedVehiclesSection
+            statusOverviewSection
+            pairedVehiclesSection
+            if !locked {
+                nearbyVehiclesSection
+                pairingGuideSection
+            }
+        }
+        .navigationTitle(CWL("车辆配对"))
+        .navigationBarTitleDisplayMode(.inline)
+        .onDisappear { if !locked { connection.cancelPairing() } }
+        .confirmationDialog(CWL("删除本机配对记录？"), isPresented: $confirmsRemoval, titleVisibility: .visible,
+                            presenting: vehicleToForget) { vehicle in
+            Button(CWL("删除 {1}", [vehicle.name]), role: .destructive) { connection.forgetVehicle(vehicle.id) }
+        } message: { _ in
+            Text(CWL("删除后需要重新扫描并按 P 键配对。"))
         }
     }
 
-    private var handlebarMediaSection: some View {
-        Section("车把媒体按键（实验）") {
-            Toggle("接收九号车把按键", isOn: Binding(
-                get: { connection.handlebarMediaKeysEnabled },
-                set: { connection.setHandlebarMediaKeysEnabled($0) }
-            ))
-            .disabled(locked)
-            Label("按键映射", systemImage: "steeringwheel")
-                .font(.subheadline.weight(.semibold))
-            Text("上一曲 / 下一曲：左右移动焦点\n音量＋ / 音量－：上下移动焦点\n单击播放键：选择　·　双击：回到主页\n长按播放键：呼出 Siri")
-                .font(.footnote)
-            Text("启用后会向车辆发送媒体状态以激活按键上报。长按 Siri 需要车辆固件持续上报按键；功能仅适用于已验证的车型和固件。")
-                .font(.footnote).foregroundStyle(.secondary)
-        }
-    }
+    // MARK: - Status Overview
 
-    private var statusSection: some View {
+    private var statusOverviewSection: some View {
         Section {
-            Label(connection.presentation.title, systemImage: stateSymbol)
-                .foregroundStyle(stateColor)
-                .font(.headline)
-                .accessibilityAddTraits(.isHeader)
-            if let name = connection.attemptName { Text("当前操作：" + name).font(.subheadline) }
-            Text(connection.status).font(.subheadline).foregroundStyle(.secondary)
-            if connection.isDisconnecting {
-                Text("正在释放上一条蓝牙连接，请稍候…").font(.footnote).foregroundStyle(.secondary)
-            }
-            if locked {
-                Label("CarPlay 连接期间保留当前车辆；停止后可添加、更换或检查配对。", systemImage: "lock.fill")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-            if connection.presentation.isWorking { ProgressView().accessibilityLabel("车辆连接正在进行") }
-            if connection.needsBluetoothSettings {
-                Button("打开系统设置") {
-                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 12) {
+                    SettingsIconBadge(symbol: "scooter", color: statusAccent, size: 40, cornerRadius: 10, symbolSize: 19)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(headerTitle)
+                            .font(.headline)
+                            .foregroundStyle(.primary)
+                        Text(headerSubtitle)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 4)
+                    if locked {
+                        Image(systemName: "lock.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel(CWL("已锁定"))
+                    }
                 }
-            }
-        }
-    }
 
-    @ViewBuilder private var progressSection: some View {
-        if !locked, let current = connection.presentation.step {
-            Section("配对进度") {
-                Text("第 \(current.rawValue + 1) / 5 步 · " + current.title)
-                    .font(.subheadline.weight(.medium))
-                ProgressView(value: Double(current.rawValue + (current == .complete ? 1 : 0)), total: 5)
-                    .accessibilityLabel("配对步骤")
-                    .accessibilityValue(current.title)
-                DisclosureGroup("查看完整步骤") {
-                    ForEach(NinebotPairingPresentation.Step.allCases, id: \.rawValue) { step in
-                        HStack(alignment: .firstTextBaseline, spacing: 10) {
-                            Image(systemName: stepSymbol(step, current: current)).accessibilityHidden(true)
-                            Text(step.title)
-                            Spacer(minLength: 8)
-                            if step == .confirm, current.rawValue > step.rawValue,
-                               !connection.hasPairingAcknowledgement {
-                                Text("沿用已存配对").font(.caption).foregroundStyle(.secondary)
-                            } else if step == current { Text("当前").font(.caption).foregroundStyle(.secondary) }
-                        }
-                        .font(.subheadline)
-                        .foregroundStyle(step.rawValue > current.rawValue ? Color.secondary : Color.primary)
-                        .accessibilityElement(children: .combine)
-                    }
-                }
-            }
-        }
-    }
+                statusBanner
 
-    @ViewBuilder private var successSection: some View {
-        if !locked, connection.phase == .paired, let vehicle = connection.pairedVehicle {
-            Section {
-                Label(vehicle.title, systemImage: "checkmark.shield.fill")
-                if connection.garage.selected?.id == vehicle.id {
-                    Text("这台车已用于当前车辆配置。")
-                } else {
-                    Button("用于当前车辆") { connection.selectVehicle(vehicle.id) }
-                        .disabled(!connection.canChooseVehicle)
-                }
-                if !connection.canChooseVehicle {
-                    Text("正在结束配对连接，请稍候…").font(.footnote).foregroundStyle(.secondary)
-                }
-            } header: {
-                Text("认证成功")
-            } footer: { Text("已保存本机身份；配对成功不代表仪表已出画。返回首页启动 CarPlay 后再确认投屏。") }
-        }
-    }
-
-    @ViewBuilder private func pairingControls(now: TimeInterval) -> some View {
-        if !locked {
-            Section {
-                if connection.garage.selected != nil {
-                    Button(CWL("一键重新配对（按 P 键）")) { connection.rePairSelectedVehicle() }
-                        .disabled(!connection.canQuickRePair)
-                    Text("重新配对当前所选车辆，无需删除记录；等车机就绪后再按 P 键。")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                if connection.canBeginPairing {
-                    Button("发送配对请求") {
-                        pairingToConfirm = connection.pairingTarget
-                        confirmsPairing = pairingToConfirm != nil
-                    }
-                        .buttonStyle(.borderedProminent)
-                    Text("发送请求后先等待「车机已就绪」，再按一下车上的 P 键。")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                if let window = connection.confirmationWindow {
-                    let remaining = window.remaining(at: now)
-                    Text(remaining > 0 ? "等待 P 键确认 · 还剩 \(remaining) 秒" : "确认窗口已结束，正在处理结果…")
-                        .font(.headline).monospacedDigit()
-                        .accessibilityLabel("等待 P 键确认，剩余 \(remaining) 秒")
-                }
-                if connection.canRetryPairing {
-                    Button("重试这台车") { connection.retryPairing() }
-                    if let name = connection.retryTargetName {
-                        Text("重试目标：" + name).font(.footnote).foregroundStyle(.secondary)
-                    }
-                }
-                if connection.isPairing {
-                    Button(connection.isScanning ? "停止扫描" : "取消配对", role: .cancel) { connection.cancelPairing() }
-                } else {
-                    Button(connection.devices.isEmpty ? "扫描附近车辆（30 秒）" : "重新扫描（30 秒）") { connection.startScan() }
-                        .disabled(!connection.canScan || connection.finder.stage != .idle)
-                }
-            } header: {
-                Text("添加与检查")
-            } footer: { Text("给车辆通电并靠近设备。首次配对需按 P 键确认；若其他 App 正占用蓝牙，请先结束其车辆连接后重试。") }
-
-            if connection.canScan {
-                Section {
-                    if let window = connection.scanWindow {
-                        Text("扫描剩余 \(window.remaining(at: now)) 秒 · 九号已识别 \(connection.devices.count) 台")
-                            .font(.footnote).foregroundStyle(.secondary).monospacedDigit()
-                    }
-                    if connection.devices.isEmpty {
-                        Text(connection.scanReport.packetCount > 0
-                            ? "已收到附近蓝牙广播，尚未识别到九号车辆。请展开下方其他蓝牙核对。"
-                            : connection.isScanning ? "正在等待九号车辆广播…" : "尚无已识别车辆，点击上方按钮开始扫描。")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                    }
-                    ForEach(connection.devices) { device in
-                        nearbyRow(device, now: now)
-                    }
-                } header: {
-                    Text("附近车辆")
-                } footer: { Text("仅显示通过九号广播校验的设备。相同名称可按本机识别码区分；信号强弱仅供参考，列表不会自动选车。") }
-            }
-        }
-    }
-
-    @ViewBuilder private func scanDiagnosticsSection(now: TimeInterval) -> some View {
-        if !locked, connection.canScan {
-            Section {
-                Text(connection.scanReport.summary)
-                    .font(.footnote).foregroundStyle(.secondary)
-                if connection.scanReport.entries.isEmpty {
-                    Text("保持 App 在前台扫描。给车辆通电并靠近；结束九号出行及其他设备上的车辆蓝牙连接后重试，车辆被占用时可能不再广播。")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                }
-                if !connection.scanReport.unrecognized.isEmpty {
-                    DisclosureGroup(isExpanded: $showsOtherBluetooth) {
-                        ForEach(connection.scanReport.unrecognized) { item in
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text(item.name).foregroundStyle(.primary)
-                                Text("本机识别码 \(item.shortID) · \(NinebotPairingWindow.signal(item.rssi))")
-                                if item.systemConnected {
-                                    Text("扫描开始时系统已有连接，可能由其他 App 使用。请先结束官方车辆连接后重新扫描。")
-                                } else {
-                                    Text(NinebotPairingWindow.isFresh(lastSeen: item.lastSeen, now: now)
-                                         ? item.reason : "本轮曾收到，当前广播已过期。")
-                                }
-                                if item.hasUART { Text("包含通用指令服务提示，仍未确认车型和配对协议。") }
+                if !locked, connection.canBeginPairing || connection.canClearStaleKey || showsCancelInStatusCard {
+                    VStack(spacing: 10) {
+                        if connection.canBeginPairing {
+                            Button {
+                                connection.beginPairing()
+                            } label: {
+                                Label(CWL("建立本机配对"), systemImage: "key.fill")
+                                    .frame(maxWidth: .infinity)
                             }
-                            .font(.footnote).foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                            .accessibilityElement(children: .combine)
+                            .buttonStyle(PairingActionButtonStyle(kind: .primary))
                         }
-                    } label: {
-                        Text("附近其他蓝牙（未确认）· \(connection.scanReport.unrecognized.count) 台")
+
+                        if connection.canClearStaleKey {
+                            Button {
+                                connection.clearStaleKey()
+                            } label: {
+                                Label(CWL("清除残留配对密钥并重配"), systemImage: "trash")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(PairingActionButtonStyle(kind: .tinted(.systemRed)))
+                        }
+
+                        if showsCancelInStatusCard {
+                            Button {
+                                connection.cancelPairing()
+                            } label: {
+                                Label(CWL("取消配对"), systemImage: "xmark.circle")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(PairingActionButtonStyle(kind: .secondary))
+                        }
                     }
                 }
-                Button(copiedScanDiagnostics ? "再次复制扫描诊断" : "复制扫描诊断") {
-                    UIPasteboard.general.string = connection.scanDiagnosticsJSON
-                    copiedScanDiagnostics = true
-                }
-                if copiedScanDiagnostics { Text("已复制，可粘贴给开发者排查。新一轮扫描后请重新复制。")
-                    .font(.footnote).foregroundStyle(.secondary) }
-            } header: {
-                Text("找不到车辆？")
-            } footer: {
-                Text("其他蓝牙仅供核对，不会自动连接或发送配对请求。诊断包含本轮设备名称、本机识别码及广播格式摘要，不包含完整广播载荷或配对密钥。本机识别码不是蓝牙 MAC。最多记录 100 台。")
+            }
+            .padding(.vertical, 6)
+            .animation(.easeInOut(duration: 0.2), value: connection.phase)
+            .animation(.easeInOut(duration: 0.2), value: connection.readyForButtonPress)
+        }
+    }
+
+    private var statusBanner: some View {
+        let tint = Color(uiColor: statusAccent)
+        let isReady = connection.readyForButtonPress
+        let isAlert = connection.phase == .failed || connection.phase == .unavailable
+        return HStack(alignment: .center, spacing: 10) {
+            statusIndicator(tint: tint)
+            Text(connection.status)
+                .font(isReady ? .subheadline.weight(.semibold) : .footnote)
+                .foregroundStyle(isReady ? tint : isAlert ? tint : Color.primary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 10)
+        .padding(.horizontal, 12)
+        .background(tint.opacity(isReady ? 0.16 : 0.10),
+                    in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay {
+            if isReady {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(tint.opacity(0.35), lineWidth: 1)
             }
         }
     }
 
-    @ViewBuilder private var finderSection: some View {
-        if !locked, connection.canScan {
-            Section {
-                switch connection.finder.stage {
-                case .idle:
-                    Button("帮我找自己的车") { connection.beginFindingVehicle() }
-                    Text("先核对九号出行中的蓝牙名称；仍分不清时，用断电与通电两轮扫描找候选设备。")
-                        .font(.footnote).foregroundStyle(.secondary)
-                case .prepareOff:
-                    Text("1 · 先给自己的车辆断电")
-                    Text("车辆静止后操作，等附近广播稳定，再开始第一轮扫描。")
-                        .font(.footnote).foregroundStyle(.secondary)
-                    Button("已断电，开始第一轮扫描") { connection.scanFinderRound() }
-                case .scanningOff:
-                    Text("1 · 正在记录断电时的附近设备")
-                    Text("请保持自己的车辆断电，等待这一轮 30 秒扫描结束。")
-                        .font(.footnote).foregroundStyle(.secondary)
-                case .prepareOn:
-                    Text("2 · 给自己的车辆通电")
-                    Text("第一轮已完成。保持位置不变，等车辆启动后再扫描。")
-                        .font(.footnote).foregroundStyle(.secondary)
-                    Button("已通电，开始第二轮扫描") { connection.scanFinderRound() }
-                case .scanningOn:
-                    Text("2 · 正在记录通电后的附近设备")
-                    Text("请保持车辆通电，等待这一轮扫描结束。")
-                        .font(.footnote).foregroundStyle(.secondary)
-                case .results:
-                    Text(connection.finder.suggestions.isEmpty ? "没有找到明显新增的候选设备" : "发现 \(connection.finder.suggestions.count) 个新增候选，请在下方核对")
-                    Text("有些车断电后仍广播；其他车辆靠近也会新增。请对照名称和信号，选中后继续 P 键确认与身份认证。")
-                        .font(.footnote).foregroundStyle(.secondary)
-                    Button("重新做两轮对比") { connection.beginFindingVehicle() }
-                }
-                if connection.finder.stage != .idle {
-                    Button("结束找车引导", role: .cancel) { connection.cancelFindingVehicle() }
-                }
-            } header: {
-                Text("确认自己的车辆")
-            } footer: {
-                Text("找车结果只用于辅助核对，不自动连接或证明车辆归属。")
-            }
+    @ViewBuilder
+    private func statusIndicator(tint: Color) -> some View {
+        if isWorkingPhase {
+            ProgressView()
+                .controlSize(.small)
+                .tint(tint)
+        } else if connection.readyForButtonPress || connection.phase == .active {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.body)
+                .foregroundStyle(tint)
+                .accessibilityHidden(true)
+        } else if connection.canBeginPairing {
+            Image(systemName: "hand.tap.fill")
+                .font(.body)
+                .foregroundStyle(tint)
+                .accessibilityHidden(true)
+        } else if connection.phase == .failed || connection.phase == .unavailable {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.body)
+                .foregroundStyle(tint)
+                .accessibilityHidden(true)
+        } else {
+            Circle()
+                .fill(tint)
+                .frame(width: 9, height: 9)
+                .accessibilityHidden(true)
         }
     }
 
-    private var savedVehiclesSection: some View {
+    // MARK: - Paired Vehicles
+
+    private var pairedVehiclesSection: some View {
         Section {
-            vehicleRow("不启用车辆蓝牙自动连接", detail: "保留已有配对，启动时不自动连接车辆蓝牙。",
-                       selected: connection.garage.selected == nil) { connection.selectVehicle(nil) }
-            ForEach(connection.garage.vehicles) { vehicle in
-                VStack(alignment: .leading, spacing: 8) {
-                    vehicleRow(vehicle.title, detail: "蓝牙名称 " + vehicle.name + " · 本机识别码 " + String(vehicle.id.uuidString.suffix(6)),
-                               selected: vehicle.id == connection.garage.selected?.id) { connection.selectVehicle(vehicle.id) }
-                    if !locked {
-                        Button { connection.checkPairedVehicle(vehicle.id) } label: {
-                            Label("检查蓝牙连接", systemImage: "arrow.clockwise")
-                                .font(.subheadline).frame(minHeight: 44)
-                        }
-                        .buttonStyle(.borderless)
-                        Button("修改显示名称") {
-                            vehicleToRename = vehicle; editedName = vehicle.displayName ?? ""; showsRename = true
-                        }
-                        .buttonStyle(.borderless)
-                        .frame(minHeight: 44)
+            if connection.garage.vehicles.isEmpty {
+                HStack(spacing: 14) {
+                    SettingsIconBadge(symbol: "scooter", color: .systemGray)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(CWL("暂无已配对车辆"))
+                            .font(.body)
+                            .foregroundStyle(.secondary)
+                        Text(CWL("在下方扫描并选择车辆完成首次配对"))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
                     }
                 }
-                .swipeActions(allowsFullSwipe: false) {
-                    Button("删除", role: .destructive) {
-                        vehicleToForget = vehicle; confirmsRemoval = true
+                .padding(.vertical, 2)
+            } else {
+                ForEach(connection.garage.vehicles) { vehicle in
+                    let isSelected = vehicle.id == connection.garage.selected?.id
+                    let subtitle = isSelected
+                        ? CWL("已启用自动连接 · 蓝牙广播 v{1}", [String(vehicle.protocolVersion)])
+                        : CWL("蓝牙广播 v{1}", [String(vehicle.protocolVersion)])
+                    vehicleRow(
+                        vehicle.name,
+                        subtitle: subtitle,
+                        icon: ("scooter", isSelected ? .systemBlue : .systemGray),
+                        selected: isSelected
+                    ) {
+                        connection.selectVehicle(vehicle.id)
+                    }
+                    .swipeActions(allowsFullSwipe: false) {
+                        if canEditVehicles {
+                            Button(CWL("删除"), role: .destructive) {
+                                vehicleToForget = vehicle
+                                confirmsRemoval = true
+                            }
+                        }
+                    }
+                }
+
+                vehicleRow(
+                    CWL("不自动连接"),
+                    subtitle: connection.garage.selected == nil ? CWL("启动投屏时不自动连接车辆蓝牙") : nil,
+                    icon: ("slash.circle", .systemGray),
+                    selected: connection.garage.selected == nil
+                ) {
+                    connection.selectVehicle(nil)
+                }
+
+                if !locked, connection.canQuickRePair {
+                    Button {
+                        connection.rePairSelectedVehicle()
+                    } label: {
+                        HStack(spacing: 14) {
+                            SettingsIconBadge(symbol: "arrow.triangle.2.circlepath", color: .systemOrange)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(CWL("一键重新配对（按 P 键）"))
+                                    .font(.body)
+                                    .foregroundStyle(.primary)
+                                if let selected = connection.garage.selected {
+                                    Text(CWL("重新配对 {1}，无需删除重扫", [selected.name]))
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            Spacer(minLength: 4)
+                        }
+                        .padding(.vertical, 2)
+                        .contentShape(Rectangle())
                     }
                 }
             }
         } header: {
-            Text("已配对车辆")
+            Text(CWL("已配对车辆"))
         } footer: {
-            Text("选择的车辆跟随当前车辆配置保存。「检查蓝牙连接」只验证已存身份，不开启仪表导航；需要重新配对时仍由你发送请求并按 P 键确认。")
-        }
-        .disabled(locked || !connection.canChooseVehicle)
-    }
-
-    private func nearbyRow(_ device: NinebotVehicleConnection.Device, now: TimeInterval) -> some View {
-        let fresh = connection.isFresh(device, at: now)
-        return Button {
-            deviceToConfirm = device; confirmsConnection = true
-        } label: {
-            VStack(alignment: .leading, spacing: 5) {
-                Text(connection.garage.vehicles.first(where: { $0.id == device.id })?.title ?? device.name).foregroundStyle(.primary)
-                if connection.finder.suggestions.contains(device.id) {
-                    Label("通电后新发现 · 建议核对", systemImage: "magnifyingglass")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                Text("本机识别码 \(device.shortID) · \(NinebotPairingWindow.signal(device.rssi))")
-                    .font(.footnote).foregroundStyle(.secondary)
-                Text(fresh ? device.detail : "广播已过期，请重新扫描。")
-                    .font(.footnote).foregroundStyle(.secondary)
-                Text(connection.garage.vehicles.contains(where: { $0.id == device.id })
-                     ? "已在本机配对 · 连接后验证身份" : "尚未验证车辆身份")
-                    .font(.caption).foregroundStyle(.secondary)
+            if locked {
+                Text(CWL("停止投屏后可添加或更换车辆。"))
+            } else if connection.garage.selected != nil {
+                Text(CWL("轻点切换自动连接车辆，左滑可删除记录。切回九号出行连过蓝牙导致认证失败时，可直接点「一键重新配对（按 P 键）」。"))
+            } else if !connection.garage.vehicles.isEmpty {
+                Text(CWL("轻点选择启动投屏时自动连接的车辆，左滑可删除记录。"))
             }
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .contentShape(Rectangle())
         }
-        .disabled(!connection.canConnect(device, at: now))
+        .disabled(!canEditVehicles)
     }
 
-    private var stateSymbol: String {
-        if connection.phase == .failed || connection.phase == .unavailable { return "exclamationmark.circle" }
-        if connection.phase == .paired { return "checkmark.shield.fill" }
-        if connection.readyForButtonPress { return "hand.tap.fill" }
-        return "scooter"
+    // MARK: - Add / Nearby Vehicles
+
+    private var nearbyVehiclesSection: some View {
+        Section {
+            if isNormalScanActive {
+                Button {
+                    connection.cancelPairing()
+                } label: {
+                    HStack(spacing: 14) {
+                        SettingsIconBadge(symbol: "stop.fill", color: .systemOrange)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(CWL("停止扫描"))
+                                .font(.body)
+                                .foregroundStyle(.primary)
+                            Text(CWL("正在搜索附近九号车辆…"))
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 4)
+                        ProgressView()
+                    }
+                    .padding(.vertical, 2)
+                    .contentShape(Rectangle())
+                }
+            } else {
+                Button {
+                    connection.startScan()
+                } label: {
+                    HStack(spacing: 14) {
+                        SettingsIconBadge(symbol: "antenna.radiowaves.left.and.right",
+                                          color: connection.canScan ? .systemBlue : .systemGray)
+                        Text(CWL("扫描附近车辆"))
+                            .font(.body)
+                            .foregroundStyle(connection.canScan ? Color.primary : Color.secondary)
+                        Spacer(minLength: 4)
+                    }
+                    .padding(.vertical, 2)
+                    .contentShape(Rectangle())
+                }
+                .disabled(!connection.canScan)
+            }
+
+            if connection.canScan {
+                if connection.isScanning && connection.devices.isEmpty {
+                    Text(CWL("暂未发现附近车辆，请确保车辆已通电并靠近车头。"))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(connection.devices) { device in
+                        Button {
+                            connection.connectForPairing(device)
+                        } label: {
+                            HStack(spacing: 14) {
+                                SettingsIconBadge(symbol: "scooter",
+                                                  color: device.isConnectable ? .systemTeal : .systemGray)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(device.name)
+                                        .font(.body)
+                                        .foregroundStyle(device.isConnectable ? Color.primary : Color.secondary)
+                                    Text(device.detail)
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer(minLength: 4)
+                                if device.isConnectable {
+                                    Text(CWL("连接"))
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(Color.accentColor)
+                                }
+                            }
+                            .padding(.vertical, 2)
+                            .contentShape(Rectangle())
+                        }
+                        .disabled(!device.isConnectable)
+                    }
+                }
+            }
+        } header: {
+            Text(CWL("添加车辆"))
+        } footer: {
+            Text(CWL("配对前请确保车辆已通电，且未在系统蓝牙或「九号出行」中保持连接。"))
+        }
     }
 
-    private var stateColor: Color {
-        if connection.phase == .failed || connection.phase == .unavailable { return .orange }
-        if connection.phase == .paired || connection.readyForButtonPress { return .green }
-        return .primary
+    // MARK: - Pairing Guide
+
+    private var pairingGuideSection: some View {
+        Section {
+            guideRow(
+                CWL("1. 扫描并连接车辆"),
+                description: CWL("给车辆通电并靠近车头，点击「扫描附近车辆」后点选自己的车辆。"),
+                icon: ("antenna.radiowaves.left.and.right", .systemBlue)
+            )
+            guideRow(
+                CWL("2. 等待就绪再按 P 键"),
+                description: CWL("发起配对后请等待约 5–8 秒，待提示「车机已就绪」并震动后再短按车上的 P 键。"),
+                icon: ("hand.tap.fill", .systemGreen)
+            )
+            guideRow(
+                CWL("3. 选中自动连接"),
+                description: CWL("配对完成后在「已配对车辆」勾选车辆，启动投屏时会自动开启仪表导航。"),
+                icon: ("checkmark.circle.fill", .systemTeal)
+            )
+        } header: {
+            Text(CWL("配对步骤"))
+        }
     }
 
-    private func stepSymbol(_ step: NinebotPairingPresentation.Step, current: NinebotPairingPresentation.Step) -> String {
-        if step == .confirm, current.rawValue > step.rawValue, !connection.hasPairingAcknowledgement { return "arrow.right.circle" }
-        return step.rawValue < current.rawValue || current == .complete ? "checkmark.circle.fill"
-            : step == current ? "circle.inset.filled" : "circle"
-    }
+    // MARK: - Row Builders
 
-    private func vehicleRow(_ title: String, detail: String, selected: Bool, action: @escaping () -> Void) -> some View {
+    private func vehicleRow(_ title: String, subtitle: String? = nil, icon: (String, UIColor),
+                            selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(title).foregroundStyle(.primary)
-                    Text(detail).font(.footnote).foregroundStyle(.secondary)
+            HStack(spacing: 14) {
+                SettingsIconBadge(symbol: icon.0, color: icon.1)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.body)
+                        .foregroundStyle(.primary)
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                 }
-                Spacer(minLength: 8)
-                if selected { Image(systemName: "checkmark").accessibilityHidden(true) }
+                Spacer(minLength: 4)
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                        .accessibilityHidden(true)
+                }
             }
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .padding(.vertical, 2)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func guideRow(_ title: String, description: String, icon: (String, UIColor)) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            SettingsIconBadge(symbol: icon.0, color: icon.1)
+                .padding(.top, 1)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.body)
+                    .foregroundStyle(.primary)
+                Text(description)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.vertical, 2)
     }
 }
 
@@ -484,5 +568,45 @@ private struct SettingsIconBadge: View {
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
+    }
+}
+
+/// Consistent full-width action buttons matching `ReceiverViewController` and `AppReleaseViews`.
+private struct PairingActionButtonStyle: ButtonStyle {
+    enum Kind {
+        case primary
+        case tinted(UIColor)
+        case secondary
+    }
+
+    let kind: Kind
+
+    private var foregroundColor: Color {
+        switch kind {
+        case .primary: return .white
+        case .tinted(let color): return Color(uiColor: color)
+        case .secondary: return .primary
+        }
+    }
+
+    private var backgroundColor: Color {
+        switch kind {
+        case .primary: return Color(uiColor: .systemBlue)
+        case .tinted(let color): return Color(uiColor: color).opacity(0.12)
+        case .secondary: return Color(uiColor: .tertiarySystemFill)
+        }
+    }
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.subheadline.weight(.semibold))
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .foregroundStyle(foregroundColor)
+            .background(backgroundColor, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .opacity(configuration.isPressed ? 0.65 : 1)
     }
 }
