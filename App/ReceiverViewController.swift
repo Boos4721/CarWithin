@@ -272,10 +272,61 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private let ninebotQuickRePairButton = UIButton(type: .system)
     private let ninebotVehicleStatus = UILabel()
     private var ninebotVehicleObservation: AnyCancellable?
+    private var ninebotPlayPauseStartedAt: TimeInterval?
+    private var ninebotPlayPauseLastEventAt: TimeInterval?
+    private var ninebotPlayPauseRepeatCount = 0
+    private var pendingNinebotPlayPause: DispatchWorkItem?
     private var requestedVehicleProjection = false
     private var activeNinebotAddressField: UITextField { outputMode == .ninebot43 ? ninebot43AddressField : ninebotAddressField }
     private var offersNinebotVehicleAutoWake: Bool {
         modeControl.selectedSegmentIndex != 2 && outputMode.ninebotMode != nil
+    }
+
+    private func handleNinebotHandlebarKey(_ key: NinebotMediaKey) {
+        guard running, outputMode.ninebotMode != nil else { return }
+        if key == .playPause {
+            let now = ProcessInfo.processInfo.systemUptime
+            if ninebotPlayPauseStartedAt == nil {
+                ninebotPlayPauseStartedAt = now
+                ninebotPlayPauseRepeatCount = 0
+            } else {
+                ninebotPlayPauseRepeatCount += 1
+            }
+            ninebotPlayPauseLastEventAt = now
+            pendingNinebotPlayPause?.cancel()
+            let task = DispatchWorkItem { [weak self] in
+                guard let self, self.running, self.ninebotPlayPauseLastEventAt == now else { return }
+                self.finishNinebotPlayPause()
+            }
+            pendingNinebotPlayPause = task
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: task)
+            return
+        }
+        if ninebotPlayPauseStartedAt != nil { finishNinebotPlayPause() }
+        let control: CarPlayControl
+        switch key {
+        case .playPause: return
+        case .previous: control = .knobPrevious
+        case .next: control = .knobNext
+        case .volumeUp: control = .knobUp
+        case .volumeDown: control = .knobDown
+        }
+        receiver.press(control)
+    }
+
+    private func finishNinebotPlayPause() {
+        let startedAt = ninebotPlayPauseStartedAt
+        let endedAt = ninebotPlayPauseLastEventAt
+        let repeats = ninebotPlayPauseRepeatCount
+        pendingNinebotPlayPause?.cancel()
+        pendingNinebotPlayPause = nil
+        ninebotPlayPauseStartedAt = nil
+        ninebotPlayPauseLastEventAt = nil
+        ninebotPlayPauseRepeatCount = 0
+        let held = startedAt.flatMap { start in endedAt.map { $0 - start >= 0.55 } } ?? false
+        if held && repeats >= 2 { receiver.press(.siri) }
+        else if repeats >= 1 { receiver.press(.home) }
+        else { receiver.press(.select) }
     }
 
     private var ninebotVehicleProfileSuffix: String {
@@ -2290,6 +2341,10 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         let ninebotVehicle = NinebotVehicleConnection(profileSuffix: ninebotVehicleProfileSuffix)
         self.ninebotVehicle = ninebotVehicle
         ninebotVehicle.onLog = { [weak self] in self?.log($0) }
+        ninebotVehicle.onHandlebarControl = { [weak self] key in
+            DispatchQueue.main.async { self?.handleNinebotHandlebarKey(key) }
+        }
+        ninebotVehicle.onSelectionChanged = { [weak self] in self?.saveActiveVehicleProfile() }
         ninebotVehicle.onNavigationConfirmed = { [weak self, weak ninebotVehicle] in
             guard let self, let ninebotVehicle, self.ninebotVehicle === ninebotVehicle,
                   self.running, self.retriesNinebotNavigation else { return }
