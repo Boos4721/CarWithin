@@ -57,6 +57,7 @@ struct ReceiverConfiguration {
     var ninebotMode: NinebotOutput.Mode = .fiveInch
     var ninebotRepeatIdleMap = false
     var tailingAddress: String?
+    var tailingSevenAddress: String?
     var zxmotoAddress: String?
     var zxmotoPort: UInt16 = 11111
     var tailingPhoneInfo: TailingPhoneInfo?
@@ -229,7 +230,7 @@ struct ReceiverConfiguration {
                 throw ConfigurationError(CWL("请输入有效的九号仪表 IPv4 地址，与本机 IP 不同。"))
             }
         }
-        if let tailingAddress {
+        if let tailingAddress = tailingAddress ?? tailingSevenAddress {
             var target = in_addr()
             guard inet_pton(AF_INET, tailingAddress, &target) == 1, tailingAddress != address,
                   !tailingAddress.hasPrefix("127."), !tailingAddress.hasPrefix("0."),

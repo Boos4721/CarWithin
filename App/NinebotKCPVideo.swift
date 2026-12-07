@@ -100,7 +100,7 @@ final class NinebotKCPVideo {
         }
     }
 
-    enum Failure: LocalizedError, Equatable {
+    enum Failure: LocalizedError {
         case setup, enqueue, noAcknowledgement
 
         var errorDescription: String? {

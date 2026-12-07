@@ -18,8 +18,33 @@ final class NinebotOutput {
         case fiveInch, sevenInch, fourThreeInch
     }
 
+    /// Use the same source port, packet and reply parser as a running session.
+    static func verifyInstrument(localIP: String, targetIP: String, mode: Mode) -> Bool {
+        do {
+            let port = NinebotH264Packetizer.controlPort
+            let socket = try NinebotUDPSocket(localIP: localIP, localPort: port, remoteIP: targetIP, remotePort: port)
+            defer { socket.close() }
+            let counter = UInt32.random(in: 1...UInt32.max)
+            let packet = mode == .fourThreeInch ? NinebotJPEGPacketizer.heartbeat(counter: counter)
+                                               : NinebotH264Packetizer.heartbeat(counter: counter)
+            try socket.send(packet, retryOnBackpressure: false)
+            let deadline = ProcessInfo.processInfo.systemUptime + 0.6
+            while ProcessInfo.processInfo.systemUptime < deadline {
+                if let response = try socket.receive() {
+                    let reply = mode == .sevenInch ? NinebotH264Packetizer.sevenInchHeartbeatReply(response)?.counter
+                                                  : NinebotH264Packetizer.heartbeatReplyCounter(response)
+                    if reply == counter { return true }
+                } else {
+                    Thread.sleep(forTimeInterval: 0.02)
+                }
+            }
+        } catch { return false }
+        return false
+    }
+
     private let queue = DispatchQueue(label: "CarWithin.ninebot", qos: .userInitiated)
     private var session: Session?
+
     private var bmsImage: CGImage?
     private var bmsConfiguration = ANTBMSCardConfiguration()
 
@@ -31,21 +56,25 @@ final class NinebotOutput {
 
     deinit { stop() }
 
-    func start(localAddress: String, targetAddress: String, mode: Mode, repeatIdleMap: Bool = false,
-               onState: @escaping (String) -> Void, onPhase: @escaping (InstrumentChannelPhase) -> Void,
+    func start(localAddress: String, targetAddress: String, mode: Mode, onState: @escaping (String) -> Void,
                onLog: @escaping (String) -> Void, requestKeyframe: @escaping () -> Void,
-               requestNavigation: (() -> Void)? = nil,
-               onPrepared: @escaping (Result<Void, Error>) -> Void) {
+               currentWiFiAddress: (() -> String?)? = nil, waitsForNavigationAfterLoss: Bool = false, requestNavigation: (() -> Void)? = nil, onTransportRecovered: ((String) -> Void)? = nil) {
         stop()
-        let next = Session(queue: queue, mode: mode, repeatIdleMap: repeatIdleMap,
-                           onState: onState, onPhase: onPhase, onLog: onLog, requestKeyframe: requestKeyframe,
-                           requestNavigation: requestNavigation)
+        let next = Session(queue: queue, mode: mode, targetAddress: targetAddress, onState: onState, onLog: onLog,
+                           requestKeyframe: requestKeyframe, currentWiFiAddress: currentWiFiAddress,
+                           waitsForNavigationAfterLoss: waitsForNavigationAfterLoss, requestNavigation: requestNavigation,
+                           onTransportRecovered: onTransportRecovered)
         session = next
         let overlay = bmsImage, configuration = bmsConfiguration
         queue.async {
             next.setBMSOverlay(overlay, configuration: configuration)
-            next.start(localAddress, targetAddress, onPrepared: onPrepared)
+            next.start(localAddress)
         }
+    }
+
+    func navigationConfirmed() {
+        let current = session
+        queue.async { current?.navigationConfirmed() }
     }
 
     func append(_ data: Data, codec: VideoCodec, keyframe: Bool) {
@@ -63,15 +92,23 @@ final class NinebotOutput {
     private final class Session: @unchecked Sendable {
         let queue: DispatchQueue
         let mode: Mode
-        private let repeatIdleMap: Bool
         var sevenInch: Bool { mode == .sevenInch }
         var usesJPEG: Bool { mode == .fourThreeInch }
         private var kcp: NinebotKCPVideo?
         let onState: (String) -> Void
-        let onPhase: (InstrumentChannelPhase) -> Void
         let onLog: (String) -> Void
         let requestKeyframe: () -> Void
+        private let targetAddress: String
+        private let currentWiFiAddress: (() -> String?)?
+        private let waitsForNavigationAfterLoss: Bool
         private let requestNavigation: (() -> Void)?
+        private let onTransportRecovered: ((String) -> Void)?
+        private var lastNavigationConfirmation = -Double.infinity
+        private var recoveryAt: Double?
+        private var recoveryNeedsNavigation = false
+        private var waitingForRecoveryReply = false
+        private var boundAddress: String?
+        private var recoveryAttempt = 0
         private let lock = NSLock()
         private var cancelled = false
         private var acceptingFrames = true
@@ -82,26 +119,17 @@ final class NinebotOutput {
         private var encoded: Result<H264EncodedFrame, Error>?
 
         private var timer: DispatchSourceTimer?
-        private var channels: NinebotUDPChannels?
-        private var video: NinebotUDPSocket? { channels?.video }
-        private var control: NinebotUDPSocket? { channels?.control }
-        private var startupRetry: DispatchWorkItem?
-        private var startupDeadline = 0.0
-        private var startupCompletion: ((Result<Void, Error>) -> Void)?
-        private var waitingForPorts = false
-        private var waitingForNetwork = false
-        private var localAddress = ""
-        private var targetAddress = ""
-        private var networkRecoverySince: Double?
-        private var networkRecoveryError: Error?
-        private var nextNetworkRecoveryAttempt = 0.0
+        private var video: NinebotUDPSocket?
+        private var control: NinebotUDPSocket?
         private let packetizer = NinebotH264Packetizer()
         private lazy var jpegPacketizer = NinebotJPEGPacketizer()
         private var jpegTimestamp: UInt32 = 0
         private var jpegFramesSent = 0
         private var jpegFramesDropped = 0
+        private var pendingJPEGInputTime: TimeInterval?
+        private var lastJPEGDeliveryMS: Int?
         private var lastJPEGReport = 0.0
-        // Only replies to a recent probe on the current transport can enable video.
+        // JPEG and KCP receivers must answer a probe from the current socket before video starts.
         private static let replyTimeout: TimeInterval = 4
         private var pendingHeartbeats: [UInt32: TimeInterval] = [:]
         private var startupRetries = 0
@@ -112,7 +140,7 @@ final class NinebotOutput {
         private var latest: CVPixelBuffer?
         private let canvas = InstrumentVideoCanvas()
         private var fresh = false
-        private let origin = ProcessInfo.processInfo.systemUptime
+        private var origin = ProcessInfo.processInfo.systemUptime
         private var lastFrame = -Double.infinity
         private var lastKeyframe = -Double.infinity
         private var lastCodecFailure = -Double.infinity
@@ -122,105 +150,138 @@ final class NinebotOutput {
         private var sentPicture = false
         private var acknowledgedVideo = false
         private var nextVideoFrame = 0.0
+        private var jpegSendScheduled = false
         private var status = ""
 
         func setBMSOverlay(_ image: CGImage?, configuration: ANTBMSCardConfiguration) {
             canvas.setBMSOverlay(image, configuration: configuration)
             fresh = true
+            scheduleFreshJPEG()
         }
 
-        init(queue: DispatchQueue, mode: Mode, repeatIdleMap: Bool, onState: @escaping (String) -> Void,
-             onPhase: @escaping (InstrumentChannelPhase) -> Void, onLog: @escaping (String) -> Void,
-             requestKeyframe: @escaping () -> Void, requestNavigation: (() -> Void)?) {
+        init(queue: DispatchQueue, mode: Mode, targetAddress: String,
+             onState: @escaping (String) -> Void, onLog: @escaping (String) -> Void,
+             requestKeyframe: @escaping () -> Void, currentWiFiAddress: (() -> String?)?,
+             waitsForNavigationAfterLoss: Bool, requestNavigation: (() -> Void)?, onTransportRecovered: ((String) -> Void)?) {
             self.queue = queue
             self.mode = mode
-            self.repeatIdleMap = mode == .fiveInch && repeatIdleMap
+            self.targetAddress = targetAddress
+            self.currentWiFiAddress = currentWiFiAddress
+            self.waitsForNavigationAfterLoss = waitsForNavigationAfterLoss
+            self.requestNavigation = requestNavigation
+            self.onTransportRecovered = onTransportRecovered
             if mode == .fourThreeInch { counter = .max }
             self.onState = onState
-            self.onPhase = onPhase
             self.onLog = onLog
             self.requestKeyframe = requestKeyframe
-            self.requestNavigation = requestNavigation
         }
 
-        func start(_ local: String, _ target: String, onPrepared: @escaping (Result<Void, Error>) -> Void) {
-            guard active else { return }
-            localAddress = local; targetAddress = target
-            // iOS can publish the hotspot's Wi-Fi address before the route to the
-            // instrument is usable. Keep setup alive while that route settles.
-            startupDeadline = ProcessInfo.processInfo.systemUptime + 15
-            startupCompletion = onPrepared
-            prepareChannels()
-        }
-
-        private func prepareChannels() {
-            startupRetry = nil
-            guard active, startupCompletion != nil else { return }
+        func start(_ local: String) {
+            guard lock.withLock({ !cancelled && acceptingFrames }) else { return }
             do {
-                // Keep partial binds local until both ports and the first send succeed.
-                let channels = try NinebotUDPChannels(localIP: localAddress, remoteIP: targetAddress)
-                // Prepare both sockets and send the first control packet before starting CarPlay.
-                // Local send success is not an acknowledgement that projection is enabled remotely.
-                counter &+= 1
-                let heartbeat = usesJPEG ? NinebotJPEGPacketizer.heartbeat(counter: counter)
-                                         : NinebotH264Packetizer.heartbeat(counter: counter)
-                try channels.control.send(heartbeat)
-                nextHeartbeat = ProcessInfo.processInfo.systemUptime + 1
-                guard active else { channels.close(); close(); return }
-                self.channels = channels
-                if waitingForPorts { onLog("本机投屏端口已释放，继续启动 CarPlay") }
-                if waitingForNetwork { onLog("九号 Wi-Fi 路由已就绪，继续启动 CarPlay") }
-                waitingForPorts = false
-                waitingForNetwork = false
-                onLog("九号投屏端口 5012/5013 已就绪，已发送首个控制握手")
-                report("投屏通道已准备，等待仪表回应…", phase: .ready)
+                try openTransport(local)
+                report(sevenInch ? CWL("等待九号 7 寸仪表回应…") : CWL("等待九号仪表回应…"))
                 switch mode {
-                case .fourThreeInch: onLog("九号 4.3 寸：JPEG/RTP UDP 5012 · RTCP UDP 5013 · 480×272 · 最高 10 FPS")
-                case .sevenInch: onLog("九号 7 寸：KCP/UDP 5012 · RTCP/UDP 5013 · 1024×600 · H.264 Baseline 3.1 · 25 FPS")
-                case .fiveInch: onLog("九号 5 寸：UDP 5012/5013 · 848×480 · H.264 Baseline · 30 FPS")
+                case .fourThreeInch: onLog(CWL("九号 4.3 寸：JPEG/RTP UDP 5012 · RTCP UDP 5013 · 480×272 · 最高 10 FPS"))
+                case .sevenInch: onLog(CWL("九号 7 寸：KCP/UDP 5012 · RTCP/UDP 5013 · 1024×600 · H.264 Baseline 3.1 · 25 FPS"))
+                case .fiveInch: onLog(CWL("九号 5 寸：UDP 5012/5013 · 848×480 · H.264 Baseline · 30 FPS"))
                 }
-                let timer = DispatchSource.makeTimerSource(queue: queue)
-                timer.schedule(deadline: .now(), repeating: .milliseconds(sevenInch ? 10 : usesJPEG ? 20 : 33), leeway: .milliseconds(3))
-                timer.setEventHandler { [weak self] in self?.tick() }
-                self.timer = timer
-                timer.resume()
-                let completion = startupCompletion; startupCompletion = nil
-                completion?(.success(()))
-            } catch let error as NinebotSocketError where error.isPortInUse && ProcessInfo.processInfo.systemUptime < startupDeadline {
-                guard active else { close(); return }
-                if !waitingForPorts {
-                    waitingForPorts = true
-                    onLog("本机投屏端口被占用，最多等待 10 秒释放。请结束九号出行导航投屏，必要时关闭其后台实例。")
+                scheduleTicks()
+            } catch let error as NinebotSocketError where startupRetries < 8 &&
+                    ((!usesJPEG && error.isAddressInUse) || (usesJPEG && (error.isTransient || error.isRoutingError))) {
+                startupRetries += 1
+                if startupRetries == 1 {
+                    onLog(error.localizedDescription)
                 }
-                report("投屏端口被占用，正在等待释放；请结束九号出行导航投屏…", phase: .waitingForPorts)
-                let retry = DispatchWorkItem { [weak self] in self?.prepareChannels() }
-                startupRetry = retry
-                queue.asyncAfter(deadline: .now() + 0.5, execute: retry)
-            } catch let error as NinebotSocketError
-                where (error.isNetworkUnavailable || error.isTransient) && ProcessInfo.processInfo.systemUptime < startupDeadline {
-                guard active else { close(); return }
-                refreshStartupWiFiAddress()
-                if !waitingForNetwork {
-                    waitingForNetwork = true
-                    onLog("九号仪表 Wi-Fi 路由尚未就绪，正在等待恢复后重试握手：\(error.localizedDescription)")
+                report(error.isAddressInUse ? CWL("投屏端口正在使用，正在等待释放…") : CWL("未收到仪表回应，请检查 Wi-Fi 和仪表 IP。"))
+                queue.asyncAfter(deadline: .now() + 1) { [weak self] in
+                    guard let self else { return }
+                    if !self.usesJPEG, let currentWiFiAddress = self.currentWiFiAddress {
+                        guard let address = currentWiFiAddress() else {
+                            self.beginTransportRecovery("等待仪表 Wi-Fi 恢复")
+                            self.scheduleTicks()
+                            return
+                        }
+                        self.start(address)
+                    } else {
+                        self.start(local)
+                    }
                 }
-                report("正在等待九号 Wi-Fi 路由就绪…", phase: .recovering)
-                let retry = DispatchWorkItem { [weak self] in self?.prepareChannels() }
-                startupRetry = retry
-                queue.asyncAfter(deadline: .now() + 0.5, execute: retry)
-            } catch {
-                guard active else { close(); return }
-                let completion = startupCompletion; startupCompletion = nil
-                fail(error)
-                completion?(.failure(error))
-            }
+            } catch let error as NinebotSocketError where !usesJPEG && error.isRoutingError && currentWiFiAddress != nil {
+                beginTransportRecovery(error.localizedDescription)
+                scheduleTicks()
+            } catch { fail(error) }
         }
 
-        private func refreshStartupWiFiAddress() {
-            guard let currentAddress = ReceiverConfiguration.wifiIPv4Address(),
-                  currentAddress != localAddress else { return }
-            onLog("九号 Wi-Fi 地址已变化：\(localAddress) → \(currentAddress)，将用新地址重建投屏通道")
-            localAddress = currentAddress
+        private func openTransport(_ local: String) throws {
+            let videoPort = NinebotH264Packetizer.videoPort
+            let controlPort = NinebotH264Packetizer.controlPort
+            let videoSocket = try NinebotUDPSocket(localIP: local, localPort: videoPort, remoteIP: targetAddress, remotePort: videoPort)
+            control = try NinebotUDPSocket(localIP: local, localPort: controlPort, remoteIP: targetAddress, remotePort: controlPort)
+            video = videoSocket
+            boundAddress = local
+        }
+
+        private func scheduleTicks() {
+            guard timer == nil else { return }
+            let timer = DispatchSource.makeTimerSource(queue: queue)
+            timer.schedule(deadline: .now(), repeating: .milliseconds(sevenInch ? 10 : usesJPEG ? 20 : 33), leeway: .milliseconds(3))
+            timer.setEventHandler { [weak self] in self?.tick() }
+            self.timer = timer
+            timer.resume()
+        }
+
+        func navigationConfirmed() {
+            lastNavigationConfirmation = ProcessInfo.processInfo.systemUptime
+            recoveryNeedsNavigation = false
+        }
+
+        private func beginTransportRecovery(_ reason: String, needsNavigation: Bool = false) {
+            kcp = nil // releases the old UDP socket and its retransmission queue
+            acknowledgedVideo = false
+            video = nil
+            control = nil
+            recoveryNeedsNavigation = needsNavigation
+            let delays = [1.5, 3.0, 5.0]
+            let delay = delays[recoveryAttempt]
+            recoveryAttempt = min(recoveryAttempt + 1, delays.count - 1)
+            onLog("九号 UDP 暂停：\(reason)，\(delay) 秒后检查连接")
+            report(CWL("仪表连接中断，正在等待恢复…"))
+            recoveryAt = ProcessInfo.processInfo.systemUptime + delay
+        }
+
+        private func recoverTransportIfReady(at now: Double) {
+            guard let recoveryAt, now >= recoveryAt else { return }
+            self.recoveryAt = now + 2
+            guard let local = currentWiFiAddress?() else { return }
+            if recoveryNeedsNavigation {
+                requestNavigation?()
+                // A 7-inch unit can already be awake and offer its own KCP conversation.
+                if usesJPEG { return }
+            }
+            do {
+                try openTransport(local)
+            } catch {
+                beginTransportRecovery(error.localizedDescription)
+                return
+            }
+            self.recoveryAt = nil
+            origin = now
+            waitingForRecoveryReply = true
+            if usesJPEG {
+                counter = .max
+                jpegPacketizer = NinebotJPEGPacketizer()
+            }
+            recoveryNeedsNavigation = false
+            nextHeartbeat = 0
+            lastReply = nil
+            pendingHeartbeats.removeAll()
+            sentPicture = false
+            lastFrame = -.infinity
+            lastKeyframe = -.infinity
+            nextVideoFrame = 0
+            onLog("九号 UDP 已重新绑定 5012/5013（本机 Wi-Fi \(local)），等待仪表回应")
+            report(CWL("等待九号仪表回应…"))
         }
 
         private var active: Bool { lock.withLock { !cancelled } }
@@ -231,7 +292,7 @@ final class NinebotOutput {
             let (accepted, needsKeyframe) = lock.withLock {
                 guard !cancelled, acceptingFrames else { return (false, false) }
                 if queued >= 6 {
-                    let request = !skipping
+                    let request = !usesJPEG && !skipping
                     skipping = true
                     return (false, request)
                 }
@@ -242,14 +303,21 @@ final class NinebotOutput {
             }
             if needsKeyframe { requestKeyframe() }
             guard accepted else { return }
+            let inputTime = usesJPEG ? ProcessInfo.processInfo.systemUptime : nil
             queue.async { [self] in
-                defer { lock.withLock { queued -= 1 } }
+                defer {
+                    let needsKeyframe = lock.withLock {
+                        queued -= 1
+                        return usesJPEG && queued == 0 && skipping && acceptingFrames && !cancelled
+                    }
+                    if needsKeyframe { requestKeyframe() }
+                }
                 guard lock.withLock({ !cancelled && acceptingFrames }) else { return }
-                decode(data, keyframe: keyframe)
+                decode(data, keyframe: keyframe, inputTime: inputTime)
             }
         }
 
-        private func decode(_ data: Data, keyframe: Bool) {
+        private func decode(_ data: Data, keyframe: Bool, inputTime: TimeInterval?) {
             do {
                 var picture: [Data] = []
                 for unit in try AnnexB.units(in: data) {
@@ -284,13 +352,18 @@ final class NinebotOutput {
                     return (decoded, decodeError)
                 }
                 if let error { throw error }
-                if let image { latest = image; fresh = true }
+                if let image {
+                    latest = image
+                    fresh = true
+                    pendingJPEGInputTime = lastReply == nil ? nil : inputTime
+                    scheduleFreshJPEG()
+                }
             } catch {
                 decoder?.invalidate()
                 decoder = nil
                 lock.withLock { decoded = nil; decodeError = nil }
                 waitingForIDR = true
-                logCodecFailure("解码", error)
+                logCodecFailure(CWL("解码"), error)
                 requestKeyframe()
             }
         }
@@ -298,12 +371,13 @@ final class NinebotOutput {
         private func tick() {
             guard active else { return }
             let now = ProcessInfo.processInfo.systemUptime
-            if networkRecoverySince != nil { recoverNetwork(at: now); return }
+            recoverTransportIfReady(at: now)
             guard let video, let control else { return }
             do {
                 if now >= nextHeartbeat {
-                    if !usesJPEG, ReceiverConfiguration.wifiIPv4Address() != localAddress {
-                        beginNetworkRecovery(ConfigurationError("九号仪表 Wi-Fi 地址已变化"), at: now)
+                    if !usesJPEG || waitsForNavigationAfterLoss,
+                       let currentWiFiAddress, currentWiFiAddress() != boundAddress {
+                        beginTransportRecovery("Wi-Fi 地址已断开或改变", needsNavigation: needsNavigationForRecovery)
                         return
                     }
                     nextHeartbeat = now + 1
@@ -312,26 +386,27 @@ final class NinebotOutput {
                                            : NinebotH264Packetizer.heartbeat(counter: counter)
                     do {
                         try control.send(heartbeat)
-                        if usesJPEG || sevenInch {
-                            pendingHeartbeats = pendingHeartbeats.filter { now - $0.value < Self.replyTimeout }
-                            pendingHeartbeats[counter] = now
-                        }
+                        pendingHeartbeats = pendingHeartbeats.filter { now - $0.value < Self.replyTimeout }
+                        pendingHeartbeats[counter] = now
                     }
-                    catch let error as NinebotSocketError where error.isTransient || (usesJPEG && error.isRoutingError) {}
+                    catch let error as NinebotSocketError where error.isTransient || (usesJPEG && !waitsForNavigationAfterLoss && error.isRoutingError) {}
                 }
                 for _ in 0..<8 {
-                    guard let response = try control.receive(toleratingRoutingErrors: usesJPEG) else { break }
+                    guard let response = try control.receive(toleratingRoutingErrors: usesJPEG && !waitsForNavigationAfterLoss) else { break }
                     if sevenInch, let reply = NinebotH264Packetizer.sevenInchHeartbeatReply(response) {
                         guard let sentAt = takeHeartbeat(reply.counter, at: now) else { continue }
                         if kcp?.conversation != reply.conversation {
-                            if kcp != nil { acknowledgedVideo = false }
+                            if kcp != nil { waitingForRecoveryReply = true }
                             kcp = try NinebotKCPVideo(socket: video, conversation: reply.conversation)
+                            acknowledgedVideo = false
                             sentPicture = false
                             lastFrame = -.infinity
                             lastKeyframe = -.infinity
-                            onLog("九号 7 寸已协商 KCP 会话号：\(reply.conversation)")
+                            onLog(CWL("九号 7 寸已协商 KCP 会话号：{1}", [String(describing: reply.conversation)]))
                         }
                         lastReply = sentAt
+                        recoveryAttempt = 0
+                        confirmTransportRecovery()
                     } else if !sevenInch, let reply = NinebotH264Packetizer.heartbeatReplyCounter(response) {
                         guard counter &- reply < 8 else { continue }
                         if usesJPEG {
@@ -339,60 +414,87 @@ final class NinebotOutput {
                             if lastReply == nil {
                                 onLog(CWL("九号 4.3 寸收到 RTCP 回应 #{1}", [String(describing: reply)]))
                             }
+                            confirmTransportRecovery()
+                            recoveryAttempt = 0
                             lastReply = sentAt
                         } else {
-                            lastReply = now
+                            guard let sentAt = takeHeartbeat(reply, at: now) else { continue }
+                            if now - (lastReply ?? -.infinity) >= Self.replyTimeout {
+                                // The instrument may have missed every frame sent before it was ready.
+                                // Start it from the latest image even if the source map is stationary.
+                                lastFrame = -.infinity
+                                lastKeyframe = -.infinity
+                                sentPicture = false
+                                onLog("九号 5 寸收到 RTCP 回应 #\(reply)")
+                            }
+                            confirmTransportRecovery()
+                            recoveryAttempt = 0
+                            lastReply = sentAt
                         }
                     }
                 }
                 if usesJPEG {
                     guard let lastReply else {
-                        if now - origin >= Self.replyTimeout { report(CWL("未收到仪表回应，请检查 Wi-Fi 和仪表 IP。"), phase: .ready) }
+                        if now - origin >= Self.replyTimeout {
+                            if waitsForNavigationAfterLoss && waitingForRecoveryReply {
+                                beginTransportRecovery("4.3 寸重绑后未收到 RTCP", needsNavigation: true)
+                            } else {
+                                report(CWL("未收到仪表回应，请检查 Wi-Fi 和仪表 IP。"))
+                            }
+                        }
                         return
                     }
                     guard now - lastReply < Self.replyTimeout else {
+                        if waitsForNavigationAfterLoss {
+                            beginTransportRecovery("4.3 寸 RTCP 超时", needsNavigation: needsNavigationForRecovery)
+                            return
+                        }
                         let message = CWL("仪表已停止回应，4.3 寸投屏已结束。")
                         onLog(message)
-                        report(message, phase: .failed)
+                        report(message)
                         close()
                         return
                     }
-                    try sendJPEGFrame(to: video, at: now)
-                    report(sentPicture ? CWL("仪表已回应。手机已发送画面，仪表显示状态未知。") : CWL("仪表已回应，等待发送画面…"), phase: sentPicture ? .sending : .responding)
+                    if !jpegSendScheduled { try sendJPEGFrame(to: video, at: now) }
+                    report(sentPicture ? CWL("仪表已回应。手机已发送画面，仪表显示状态未知。") : CWL("仪表已回应，等待发送画面…"))
+                    return
+                }
+                if currentWiFiAddress != nil, let lastReply, now - lastReply >= Self.replyTimeout {
+                    beginTransportRecovery(sevenInch ? "7 寸 RTCP 超时" : "5 寸 RTCP 超时",
+                                           needsNavigation: needsNavigationForRecovery)
+                    return
+                }
+                if sevenInch, waitingForRecoveryReply, waitsForNavigationAfterLoss,
+                   now - origin >= Self.replyTimeout {
+                    beginTransportRecovery("7 寸重新连接后仍未收到仪表回应", needsNavigation: true)
                     return
                 }
                 if let lastReply, now - lastReply < 4 {
                     if sevenInch, !acknowledgedVideo {
-                        report(sentPicture ? "等待仪表确认视频数据…" : "仪表已回应，等待发送画面…", phase: .responding)
+                        report(sentPicture ? CWL("等待仪表确认视频数据…") : CWL("仪表已回应，等待发送画面…"))
                     } else {
-                        report(sevenInch ? "仪表已确认收到数据，正在发送画面" :
-                               sentPicture ? "仪表已回应，正在发送画面" : "仪表已回应，等待发送画面…", phase: sentPicture ? .sending : .responding)
+                        report(sevenInch ? CWL("仪表已确认收到数据，正在发送画面") :
+                               sentPicture ? CWL("仪表已回应，正在发送画面") : CWL("仪表已回应，等待发送画面…"))
                     }
                 } else if now - origin > 4 {
-                    report("未收到仪表回应，请检查 Wi-Fi 和仪表 IP。", phase: .ready)
-                }
-                if !usesJPEG, let lastReply, now - lastReply >= Self.replyTimeout {
-                    beginNetworkRecovery(ConfigurationError("九号仪表心跳超时"), at: now)
-                    return
+                    report(CWL("未收到仪表回应，请检查 Wi-Fi 和仪表 IP。"))
                 }
                 if sevenInch {
                     guard let kcp, let lastReply, now - lastReply < Self.replyTimeout else { return }
                     if try kcp.poll(at: now), !acknowledgedVideo {
                         acknowledgedVideo = true
-                        onLog("九号 7 寸仪表已确认收到 KCP 视频数据")
+                        onLog(CWL("九号 7 寸仪表已确认收到 KCP 视频数据"))
                     }
                     guard kcp.canAcceptFrame, now >= nextVideoFrame else { return }
                 }
-                let repeatForMap = repeatIdleMap && now - (lastReply ?? -.infinity) < 4
-                guard let latest, fresh || now - lastFrame >= (repeatForMap ? 0.2 : 0.5) else { return }
-                let idleKeyframe = repeatForMap && !fresh
+                guard !waitingForRecoveryReply, let latest, fresh || now - lastFrame >= 0.5 else { return }
                 if sevenInch {
                     let interval = 1 / Double(NinebotOutput.sevenInchFormat.fps)
                     nextVideoFrame = max(nextVideoFrame, now - interval / 2) + interval
                 }
                 lastFrame = now
                 fresh = false
-                guard let frame = encode(latest, at: now, forceKeyframe: idleKeyframe) else { return }
+                guard let frame = encode(latest, at: now) else { return }
                 let timestamp = UInt32(truncatingIfNeeded: Int64(now * 1_000))
                 let packets = packetizer.packets(for: frame.data, timestampMilliseconds: timestamp,
                                                 isKeyframe: frame.isKeyframe, repeatKeyframe: false)
@@ -415,54 +517,7 @@ final class NinebotOutput {
                 } catch let error as NinebotSocketError where error.isTransient {
                     lastKeyframe = -.infinity
                 }
-            } catch let error as NinebotSocketError where error.isNetworkUnavailable || error.requiresRebind {
-                beginNetworkRecovery(error, at: now)
-            } catch let error as NinebotKCPVideo.Failure where error == .noAcknowledgement {
-                beginNetworkRecovery(error, at: now)
-            } catch { fail(error) }
-        }
-
-        private func beginNetworkRecovery(_ error: Error, at now: Double) {
-            guard networkRecoverySince == nil else { return }
-            networkRecoverySince = now
-            networkRecoveryError = error
-            nextNetworkRecoveryAttempt = now + 0.5
-            channels?.close(); channels = nil; kcp = nil
-            lastReply = nil; acknowledgedVideo = false; sentPicture = false
-            pendingHeartbeats.removeAll()
-            if sevenInch { requestNavigation?() }
-            onLog("九号投屏通道中断，最多等待 8 秒恢复：\(error.localizedDescription)")
-            report("Wi-Fi 暂时中断，正在恢复投屏通道…", phase: .recovering)
-        }
-
-        private func recoverNetwork(at now: Double) {
-            guard let since = networkRecoverySince else { return }
-            guard now - since < 8 else {
-                fail(networkRecoveryError ?? ConfigurationError("仪表 Wi-Fi 8 秒内未恢复，请重新连接"))
-                return
-            }
-            guard now >= nextNetworkRecoveryAttempt else { return }
-            nextNetworkRecoveryAttempt = now + 0.5
-            guard let address = ReceiverConfiguration.wifiIPv4Address() else { return }
-            localAddress = address
-            do {
-                let channels = try NinebotUDPChannels(localIP: localAddress, remoteIP: targetAddress)
-                counter &+= 1
-                let heartbeat = usesJPEG ? NinebotJPEGPacketizer.heartbeat(counter: counter)
-                                         : NinebotH264Packetizer.heartbeat(counter: counter)
-                try channels.control.send(heartbeat)
-                if usesJPEG || sevenInch { pendingHeartbeats[counter] = now }
-                guard active else { return }
-                self.channels = channels
-                networkRecoverySince = nil; networkRecoveryError = nil
-                nextHeartbeat = now + 1
-                fresh = true; lastKeyframe = -.infinity
-                onLog("九号 Wi-Fi 已恢复，已重建 UDP 5012/5013 通道并重新发送握手")
-                report("投屏通道已恢复，等待仪表回应…", phase: .ready)
-                requestKeyframe()
-            } catch let error as NinebotSocketError where error.isNetworkUnavailable || error.isTransient || error.isPortInUse {
-                networkRecoveryError = error
-            } catch { fail(error) }
+            } catch { handleTransportError(error) }
         }
 
         private func takeHeartbeat(_ counter: UInt32, at now: TimeInterval) -> TimeInterval? {
@@ -471,15 +526,56 @@ final class NinebotOutput {
             return sentAt
         }
 
+        private func confirmTransportRecovery() {
+            guard waitingForRecoveryReply, let boundAddress else { return }
+            waitingForRecoveryReply = false
+            requestKeyframe()
+            onTransportRecovered?(boundAddress)
+        }
+
+        private var needsNavigationForRecovery: Bool {
+            waitsForNavigationAfterLoss && lastNavigationConfirmation <= (lastReply ?? -.infinity)
+        }
+
+        private func handleTransportError(_ error: Error) {
+            let linkTimedOut = (error as? NinebotKCPVideo.Failure) == .noAcknowledgement
+            if (!usesJPEG || waitsForNavigationAfterLoss), currentWiFiAddress != nil,
+               linkTimedOut || (error as? NinebotSocketError)?.requiresRebind == true {
+                beginTransportRecovery(error.localizedDescription, needsNavigation: needsNavigationForRecovery)
+            } else {
+                fail(error)
+            }
+        }
+
+        // A map update can arrive just after a control tick. Schedule one encode
+        // at the first eligible video deadline and use the newest decoded image
+        // available then. The control timer still drives heartbeats and idle repeats.
+        private func scheduleFreshJPEG() {
+            guard usesJPEG, !jpegSendScheduled, latest != nil, let lastReply else { return }
+            let now = ProcessInfo.processInfo.systemUptime
+            guard now - lastReply < Self.replyTimeout else { return }
+            jpegSendScheduled = true
+            queue.asyncAfter(deadline: .now() + max(0, nextVideoFrame - now)) { [weak self] in
+                guard let self else { return }
+                self.jpegSendScheduled = false
+                guard self.active, self.fresh, let video = self.video else { return }
+                do { try self.sendJPEGFrame(to: video, at: ProcessInfo.processInfo.systemUptime) }
+                catch { self.handleTransportError(error) }
+            }
+        }
+
         private func sendJPEGFrame(to video: NinebotUDPSocket, at now: Double) throws {
             let format = NinebotOutput.fourThreeFormat
-            guard let latest, now >= nextVideoFrame, fresh || now - lastFrame >= 0.5 else { return }
+            guard let lastReply, now - lastReply < Self.replyTimeout,
+                  let latest, now >= nextVideoFrame, fresh || now - lastFrame >= 0.5 else { return }
             let interval = 1 / Double(format.fps)
-            nextVideoFrame = max(nextVideoFrame, now - interval / 2) + interval
+            nextVideoFrame = now + interval
             lastFrame = now
             let bounds = CGRect(x: 0, y: 0, width: format.width, height: format.height)
             let refresh = fresh
             fresh = false
+            let inputTime = pendingJPEGInputTime
+            pendingJPEGInputTime = nil
             guard let jpeg = canvas.jpeg(latest, in: bounds, refresh: refresh) else {
                 logCodecFailure(CWL(" JPEG 编码"), ConfigurationError(CWL("无法生成九号 4.3 寸画面")))
                 return
@@ -493,24 +589,32 @@ final class NinebotOutput {
                 }
                 sentPicture = true
                 jpegFramesSent += 1
+                if let inputTime {
+                    lastJPEGDeliveryMS = Int(((ProcessInfo.processInfo.systemUptime - inputTime) * 1_000).rounded())
+                }
             } catch let error as NinebotSocketError where error.isTransient {
                 jpegFramesDropped += 1
             }
             if now - lastJPEGReport >= 5 {
                 lastJPEGReport = now
-                onLog("九号 4.3 寸 JPEG：已发送 \(jpegFramesSent) 帧，发送丢弃 \(jpegFramesDropped) 帧，当前 \(jpeg.count) 字节")
+                saveJPEGReport(status)
+                onLog(CWL("九号 4.3 寸 JPEG：已发送 {1} 帧，发送丢弃 {2} 帧，当前 {3} 字节", [String(describing: jpegFramesSent), String(describing: jpegFramesDropped), String(describing: jpeg.count)]))
             }
         }
 
         private func saveJPEGReport(_ state: String) {
             let time = DateFormatter.localizedString(from: Date(), dateStyle: .short, timeStyle: .medium)
             let counts = CWL("手机已发送 {1} 帧，丢弃 {2} 帧。", [String(jpegFramesSent), String(jpegFramesDropped)])
-            UserDefaults.standard.set([time, state, counts].joined(separator: "\n"), forKey: NinebotOutput.reportKey)
+            var lines = [time, state, counts]
+            if let lastJPEGDeliveryMS {
+                lines.append(CWL("最近新画面：手机收到至发出 {1} ms", [String(lastJPEGDeliveryMS)]))
+            }
+            UserDefaults.standard.set(lines.joined(separator: "\n"), forKey: NinebotOutput.reportKey)
         }
 
         private static var unixMilliseconds: UInt64 { UInt64(Date().timeIntervalSince1970 * 1_000) }
 
-        private func encode(_ image: CVPixelBuffer, at now: Double, forceKeyframe: Bool = false) -> H264EncodedFrame? {
+        private func encode(_ image: CVPixelBuffer, at now: Double) -> H264EncodedFrame? {
             do {
                 if encoder == nil {
                     guard now - lastCodecFailure >= 0.5 else { return nil }
@@ -523,9 +627,8 @@ final class NinebotOutput {
                     lastKeyframe = -.infinity
                 }
                 guard let encoder else { return nil }
-                let format = sevenInch ? NinebotOutput.sevenInchFormat : (NinebotOutput.width, NinebotOutput.height, NinebotOutput.fps)
-                try encoder.encode(try canvas.fittedImage(image, width: format.0, height: format.1), presentationTime: CMTime(seconds: now, preferredTimescale: 1_000_000),
-                                   forceKeyframe: forceKeyframe || now - lastKeyframe >= 0.5)
+                try encoder.encode(try fittedImage(image), presentationTime: CMTime(seconds: now, preferredTimescale: 1_000_000),
+                                   forceKeyframe: now - lastKeyframe >= 0.5)
                 encoder.complete()
                 let result = lock.withLock {
                     defer { encoded = nil }
@@ -538,38 +641,46 @@ final class NinebotOutput {
                 encoder?.invalidate()
                 encoder = nil
                 lock.withLock { encoded = nil }
-                logCodecFailure("编码", error)
+                logCodecFailure(CWL("编码"), error)
                 return nil
             }
         }
 
+        private func fittedImage(_ image: CVPixelBuffer) throws -> CVPixelBuffer {
+            let width = sevenInch ? NinebotOutput.sevenInchFormat.width : NinebotOutput.width
+            let height = sevenInch ? NinebotOutput.sevenInchFormat.height : NinebotOutput.height
+            return try canvas.fittedImage(image, width: width, height: height)
+        }
+
         private func logCodecFailure(_ stage: String, _ error: Error) {
             let now = ProcessInfo.processInfo.systemUptime
-            if now - lastCodecFailure > 4 { onLog("九号\(stage)恢复：\(error.localizedDescription)") }
+            if now - lastCodecFailure > 4 { onLog(CWL("九号{1}恢复：{2}", [String(describing: stage), String(describing: error.localizedDescription)])) }
             lastCodecFailure = now
         }
 
-        private func report(_ message: String, phase: InstrumentChannelPhase) {
+        private func report(_ message: String) {
             guard active, message != status else { return }
             status = message
             if usesJPEG { saveJPEGReport(message) }
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.active else { return }
-                self.onPhase(phase)
                 self.onState(message)
             }
         }
 
         private func fail(_ error: Error) {
-            let message = "九号输出失败：\(error.localizedDescription)"
+            let message = CWL("九号输出失败：{1}", [String(describing: error.localizedDescription)])
             onLog(message)
-            report(message, phase: .failed)
+            report(message)
             close()
         }
 
         func close() {
-            lock.withLock { acceptingFrames = false }
-            startupRetry?.cancel(); startupRetry = nil; startupCompletion = nil
+            guard lock.withLock({
+                let wasOpen = acceptingFrames
+                acceptingFrames = false
+                return wasOpen
+            }) else { return }
             timer?.cancel()
             timer = nil
             if usesJPEG {
@@ -580,9 +691,9 @@ final class NinebotOutput {
             } else {
                 try? control?.send(NinebotH264Packetizer.bye)
             }
-            // Close descriptors explicitly before releasing KCP/codec objects that can retain them.
-            channels?.close(); channels = nil
+            control = nil
             kcp = nil
+            video = nil
             decoder?.invalidate()
             decoder = nil
             encoder?.invalidate()
