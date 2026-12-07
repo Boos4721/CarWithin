@@ -97,9 +97,7 @@ public enum BMSFamily: String, CaseIterable, Codable {
         case .ant:
             return [
                 .init("FFE0", "FFE1", "FFE1"),
-                .init("FFE2", "FFE3", "FFE3"), .init("FFE4", "FFE5", "FFE5"),
-                .init("FFE0", "FFE2", "FFE3"), .init("FFE0", "FFE3", "FFE2"),
-                .init("FFE0", "FFE4", "FFE5"), .init("FFE0", "FFE5", "FFE4")
+                .init("FFE0", "FFF3", "FFF4"), .init("FFE0", "FFF5", "FFF6")
             ]
         case .jikong: return [.init("FFE0", "FFE1", "FFE1")]
         case .yanyang: return [.init("FFE0", "FFE2", "FFE1"), .init("FFE0", "FFE1", "FFE1"),

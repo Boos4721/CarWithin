@@ -358,8 +358,13 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
     func peripheral(_ item:CBPeripheral,didDiscoverCharacteristicsFor service:CBService,error:Error?) {
         guard enabled,item === peripheral else{return}
         if error==nil {
-            for channel in selectedFamily.channels where CBUUID(string:channel.service)==service.uuid {
-                let characteristics=service.characteristics ?? []
+            let characteristics=service.characteristics ?? []
+            let hasWritableBackupB = selectedFamily == .ant && characteristics.contains { c in
+                c.uuid == CBUUID(string: "FFF5") && (c.properties.contains(.write) || c.properties.contains(.writeWithoutResponse))
+            }
+            let channels = selectedFamily == .ant && !hasWritableBackupB
+                ? selectedFamily.channels.filter { $0.write == "FFE1" } : selectedFamily.channels
+            for channel in channels where CBUUID(string:channel.service)==service.uuid {
                 let writers=characteristics.filter { c in
                     (channel.write.isEmpty || c.uuid==CBUUID(string:channel.write)) && (c.properties.contains(.write)||c.properties.contains(.writeWithoutResponse))
                 }
@@ -370,6 +375,7 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
                     if !links.contains(where:{$0.writer === writer && $0.reader === reader}) {links.append(Link(writer:writer,reader:reader))}
                 }}
             }
+            if selectedFamily == .ant, !hasWritableBackupB { onLog?("蚂蚁设备未暴露可写 FFF5，仅探测默认 FFE1 通道") }
         }
         remainingServices-=1
         if remainingServices==0 {nextChannel()}

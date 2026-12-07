@@ -6,6 +6,9 @@ import CoreGraphics
 final class ANTBMSController: NSObject {
     var onImage: ((CGImage?, ANTBMSCardConfiguration) -> Void)?
     var onLog: ((String) -> Void)?
+    var liveActivityRows: (() -> [SettingsRow])?
+    var onLiveReading: ((ANTBMSReading?) -> Void)?
+    var isReadingEnabled: Bool { bmsEnabledSwitch.isOn && bmsClient.freshReading != nil }
     var aspectRatio: CGFloat = 848 / 480 { didSet { if aspectRatio != oldValue { refreshBMS() } } }
     private var receiving = false
     var recordingVehicleName: String = CWL("电池记录")
@@ -142,7 +145,11 @@ final class ANTBMSController: NSObject {
             self?.onImage?(image, configuration)
         }
         bmsClient.onLog = { [weak self] message in self?.onLog?("BMS：" + message) }
-        bmsClient.onChange = { [weak self] in self?.refreshBMS() }
+        bmsClient.onChange = { [weak self] in
+            guard let self else { return }
+            self.refreshBMS()
+            self.onLiveReading?(self.bmsClient.freshReading)
+        }
         if bmsEnabledSwitch.isOn { bmsClient.start() }
         refreshBMS()
     }
