@@ -14,27 +14,25 @@ struct OpenCarWithinIntent: AppIntent {
 }
 
 @available(iOS 16.0, *)
-struct StartCarPlayIntent: AppIntent {
+struct StartLocalCarPlayIntent: AppIntent {
     static let title: LocalizedStringResource = "启动本机 CarPlay"
     static let openAppWhenRun = true
 
+    @MainActor
     func perform() async throws -> some IntentResult {
-        if let url = URL(string: "carwithin://start") {
-            _ = await UIApplication.shared.open(url, options: [:])
-        }
+        SceneDelegate.routeProjection(.start)
         return .result()
     }
 }
 
 @available(iOS 16.0, *)
 struct StopCarPlayIntent: AppIntent {
-    static let title: LocalizedStringResource = "停止本机 CarPlay"
+    static let title: LocalizedStringResource = "停止 CarPlay"
     static let openAppWhenRun = true
 
+    @MainActor
     func perform() async throws -> some IntentResult {
-        if let url = URL(string: "carwithin://stop") {
-            _ = await UIApplication.shared.open(url, options: [:])
-        }
+        SceneDelegate.routeProjection(.stop)
         return .result()
     }
 }
@@ -44,14 +42,18 @@ struct CarWithinShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: OpenCarWithinIntent(), phrases: ["打开 \(.applicationName)"],
                     shortTitle: "打开 CarWithin", systemImageName: "car.side")
-        AppShortcut(intent: StartCarPlayIntent(), phrases: ["在 \(.applicationName) 启动本机 CarPlay"],
-                    shortTitle: "启动 CarPlay", systemImageName: "carplay")
-        AppShortcut(intent: StopCarPlayIntent(), phrases: ["在 \(.applicationName) 停止本机 CarPlay"],
-                    shortTitle: "停止 CarPlay", systemImageName: "stop.circle")
-        AppShortcut(intent: StartProjectionShortcutIntent(), phrases: ["用 \(.applicationName) 锁屏启动投屏"],
-                    shortTitle: "锁屏启动投屏", systemImageName: "car.fill")
-        AppShortcut(intent: StopProjectionShortcutIntent(), phrases: ["用 \(.applicationName) 锁屏停止投屏"],
-                    shortTitle: "锁屏停止投屏", systemImageName: "car.slash")
+        AppShortcut(intent: StartLocalCarPlayIntent(), phrases: [
+            "\(.applicationName) 启动本机 CarPlay"
+        ], shortTitle: "启动本机 CarPlay", systemImageName: "play.fill")
+        AppShortcut(intent: StopCarPlayIntent(), phrases: [
+            "\(.applicationName) 停止 CarPlay"
+        ], shortTitle: "停止 CarPlay", systemImageName: "stop.fill")
+        AppShortcut(intent: StartProjectionShortcutIntent(), phrases: [
+            "用 \(.applicationName) 锁屏启动投屏"
+        ], shortTitle: "锁屏启动投屏", systemImageName: "car.fill")
+        AppShortcut(intent: StopProjectionShortcutIntent(), phrases: [
+            "用 \(.applicationName) 锁屏停止投屏"
+        ], shortTitle: "锁屏停止投屏", systemImageName: "car.slash")
     }
 }
 #endif
@@ -69,6 +71,19 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
     private weak var receiverController: ReceiverViewController?
+    private static var pendingProjection: ReceiverViewController.ProjectionCommand?
+
+    static func routeProjection(_ command: ReceiverViewController.ProjectionCommand) {
+        // An intent can execute while Shortcuts is bringing the single main scene forward.
+        let receiver = UIApplication.shared.connectedScenes.compactMap {
+            ($0.delegate as? SceneDelegate)?.receiverController
+        }.first
+        if let receiver {
+            receiver.handleProjectionCommand(command)
+        } else {
+            pendingProjection = command
+        }
+    }
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let scene = scene as? UIWindowScene else { return }
@@ -85,6 +100,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.rootViewController = navigation
         window.makeKeyAndVisible()
         self.window = window
+        if let command = Self.pendingProjection {
+            Self.pendingProjection = nil
+            controller.handleProjectionCommand(command)
+        }
         if let url = connectionOptions.urlContexts.first?.url { controller.handleProjectionURL(url) }
     }
 

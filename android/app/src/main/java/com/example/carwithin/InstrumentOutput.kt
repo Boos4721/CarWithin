@@ -7,7 +7,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 
-internal enum class InstrumentModel(val title: String, val profile: StreamProfile?) {
+internal enum class InstrumentModel(val title: String, val profile: StreamProfile?, val byteCatBLE: Boolean = false) {
     NINEBOT_JPEG("九号 4.3 寸", StreamProfile.jpeg43()),
     NINEBOT_FIVE("九号 5 寸", StreamProfile.defaults()),
     NINEBOT_SEVEN("九号 7 寸（实验）", StreamProfile.sevenInch()),
@@ -23,6 +23,7 @@ internal enum class InstrumentModel(val title: String, val profile: StreamProfil
     SHOUQU_FIVE_JPEG("首驱 5 寸 JPEG（实验）", StreamProfile.shouqu5Jpeg()),
     SHOUQU_62("首驱 6.2 寸（实验）", StreamProfile.shouquSq(1024,512)),
     KOVE_625X("凯越 625X（实验）", StreamProfile.kove625x()),
+    KOVE_450RR_MAN_ISLAND_1("凯越 450RR 曼岛一代（实验）", StreamProfile.kove450RREasyConn()),
     KOVE_450RR_MAN_ISLAND_2("凯越 450RR 曼岛Ⅱ H.264（实验）", StreamProfile.kove450RR()),
     KOVE_800X_HARD("凯越 800X 硬汉（实验）", StreamProfile.kove800XHard()),
     MORINI_XCAPE_1200("摩托莫里尼 X-Cape 1200（实验）", StreamProfile.moriniXCape1200()),
@@ -44,15 +45,27 @@ internal enum class InstrumentModel(val title: String, val profile: StreamProfil
     ZONTES_703RR("升仕 703RR（实验）", StreamProfile.easyConn(1280, 720, 30, 3500000)),
     QJ_SRT550("钱江 SRT550（实验）", StreamProfile.easyConn(1280, 720, 30, 3500000)),
     KOVE_450RR_HP("凯越 450RR 高性能版（实验）", StreamProfile.easyConn(800, 480, 30, 3500000)),
-    HONDA_NWG150("本田 NWG150 7 寸（实验）", StreamProfile.easyConn(1024, 608, 30, 4000000, StreamProfile.Transport.NS150LA_TCP));
+    HONDA_NWG150("本田 NWG150 7 寸（实验）", StreamProfile.easyConn(1024, 608, 30, 4000000, StreamProfile.Transport.NS150LA_TCP)),
+    ZEEHO_AE3("极核 AE3 / AE3i 5 寸（实验）", StreamProfile.zeehoAe3()),
+    KOVE_450R("凯越 450R（曼岛一代）（实验）", StreamProfile.kove450R(), byteCatBLE = false),
+    CFMOTO_800MTX("春风 800MT-X（实验）", StreamProfile.easyConn(448, 736, 30, 3500000, StreamProfile.Transport.CFMOTO_800MTX_TCP)),
+    ZEEHO_AE6("极核 AE6 系列 6.2 寸（实验）", StreamProfile.zeehoAe4i()),
+    QJ_SAISA_450("钱江赛 450／骁 650（实验）", StreamProfile.zeehoSePlus()),
+    BENELLI_552X_2024("贝纳利 552X 24 款（实验）", StreamProfile.easyConn(800, 480, 30, 3500000)),
+    KOVE_450_RALLY("凯越 450 Rally（实验）", StreamProfile.thinkerRide(1280, 640)),
+    KOVE_800X("凯越 800X（实验）", StreamProfile.thinkerRide(600, 1024)),
+    ZONTES_150D("升仕 150D（实验）", StreamProfile.easyConn(800, 384, 30, 3500000, StreamProfile.Transport.ZONTES_150D_TCP));
 
     val isInstrument get() = profile != null
     val isShouqu get() = this == SHOUQU_43 || this == SHOUQU_FIVE || this == SHOUQU_FIVE_JPEG || this == SHOUQU_62
     val usesNamedAp get() = isShouqu || name.startsWith("CFMOTO_") || name.startsWith("HONDA_") || this == ZONGSHEN_RT150E
-    val supportsAp get() = apGateway != null || usesNamedAp
+    val usesThinkerRide get() = profile?.transport() == StreamProfile.Transport.THINKERRIDE_TCP
+    val usesEasyConnBle get() = profile?.easyConnBle() == true
+    val supportsAp get() = apGateway != null || usesNamedAp || usesThinkerRide
     val apGateway get() = when (profile?.transport()) {
         StreamProfile.Transport.YUNMO_TCP -> "192.168.4.1"
-        StreamProfile.Transport.KOVE_450RR_TCP, StreamProfile.Transport.KOVE_800X_EY_TCP -> "192.168.13.1"
+        StreamProfile.Transport.KOVE_450RR_TCP, StreamProfile.Transport.KOVE_800X_EY_TCP,
+        StreamProfile.Transport.ZONTES_150D_TCP -> "192.168.13.1"
         else -> null
     }
 
@@ -62,18 +75,19 @@ internal enum class InstrumentModel(val title: String, val profile: StreamProfil
         NINEBOT_FIVE -> DeviceCatalog.ninebotFiveCandidate(name)
         NINEBOT_SEVEN -> name?.matches(Regex("DIRECT-[A-Za-z0-9]{8}")) == true
         TAILING -> DeviceCatalog.tailingCandidate(name)
-        ZEEHO, ZEEHO_AE5I, ZEEHO_AE4I, ZEEHO_SEPLUS, ZEEHO_AE2 -> DeviceCatalog.zeehoCandidate(name)
+        ZEEHO, ZEEHO_AE5I, ZEEHO_AE4I, ZEEHO_AE3, ZEEHO_AE6, ZEEHO_SEPLUS, ZEEHO_AE2, QJ_SAISA_450 ->
+            DeviceCatalog.zeehoCandidate(name)
         SHOUQU_FIVE -> DeviceCatalog.shouquCandidate(name) ||
             name?.matches(Regex("(?i)(?:DIRECT-)?SQ_[0-9A-F]{4,16}")) == true
         SHOUQU_43, SHOUQU_FIVE_JPEG, SHOUQU_62 -> DeviceCatalog.shouquCandidate(name)
-        KOVE_625X, KOVE_450RR_MAN_ISLAND_2, KOVE_800X_HARD, MORINI_XCAPE_1200 -> !name.isNullOrBlank()
+        KOVE_625X, KOVE_450R, KOVE_450_RALLY, KOVE_800X, KOVE_450RR_MAN_ISLAND_2, KOVE_800X_HARD, MORINI_XCAPE_1200 -> !name.isNullOrBlank()
         HONDA_NS150LA, HONDA_NS150GX -> name?.startsWith("DIRECT-go-SDH-", ignoreCase = true) == true
         HONDA_NS125LA -> name?.startsWith("DIRECT-LA-", ignoreCase = true) == true
         HONDA_NWG150 -> name?.matches(Regex("(?i)(?:DIRECT-go-)?NWG150-[A-Za-z0-9]{6}")) == true
         ZONGSHEN_RT150E -> name?.startsWith("ZS_", ignoreCase = true) == true
-        CFMOTO_5, CFMOTO_62, CFMOTO_700MT, CFMOTO_800MT, CFMOTO_675SRR, CFMOTO_500SR ->
+        CFMOTO_5, CFMOTO_62, CFMOTO_700MT, CFMOTO_800MT, CFMOTO_800MTX, CFMOTO_675SRR, CFMOTO_500SR ->
             name?.matches(Regex("(?i)(?:DIRECT-)?CFMOTO[-_][A-Za-z0-9-]+")) == true
-        BENELLI_TRK, VOGE_DS800X, VOGE_SR150C, ZONTES_368E, ZONTES_368G, ZONTES_703RR, QJ_SRT550, KOVE_450RR_HP -> false
+        BENELLI_TRK, BENELLI_552X_2024, VOGE_DS800X, VOGE_SR150C, ZONTES_150D, ZONTES_368E, ZONTES_368G, ZONTES_703RR, QJ_SRT550, KOVE_450RR_HP, KOVE_450RR_MAN_ISLAND_1 -> false
         BROWSER -> false
         else -> DeviceCatalog.ninebotCandidate(name)
     }
@@ -201,9 +215,11 @@ internal class InstrumentOutput(
     profile: StreamProfile,
     preview: VideoPreview?,
     displayArea: OutputDisplayArea,
+    thinkerRideBle: ThinkerRideBle? = null,
     onStatus: (String) -> Unit,
     onLog: (String) -> Unit,
     onFinished: (String?) -> Unit,
+    onTransportLost: (String) -> Unit,
 ) {
     private val session = MirrorSession(context, route, null, false, profile, preview?.source(profile, displayArea), object : MirrorSession.Listener {
         override fun log(message: String) {
@@ -215,7 +231,8 @@ internal class InstrumentOutput(
         override fun stats(message: String) = onStatus(message)
         override fun finished() = onFinished(null)
         override fun finished(reason: String?) = onFinished(reason)
-    })
+        override fun transportLost(reason: String) = onTransportLost(reason)
+    }, thinkerRideBle)
 
     fun run() = session.run()
     fun stop() = session.stop()

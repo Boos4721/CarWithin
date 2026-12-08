@@ -89,6 +89,7 @@ final class SameDeviceProbe {
         startupDeadline?.didReceiveControlRequest(at: ProcessInfo.processInfo.systemUptime)
         stage("CarPlay 控制连接已建立，正在协商会话")
     }
+    func didVerifyControl() { didConnectControl() }
     func bonjourDidRegister() {
         guard active else { return }
         if bonjourAt == nil { bonjourAt = ProcessInfo.processInfo.systemUptime }

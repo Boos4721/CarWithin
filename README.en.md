@@ -2,7 +2,7 @@
 
 **English** · [简体中文](README.md)
 
-[![Platform: iOS 16.0+](https://img.shields.io/badge/iOS-16.0%2B-blue)](#download-and-install) [![Status: released](https://img.shields.io/badge/status-released-brightgreen)](#quick-start) [![Release](https://img.shields.io/github/v/release/xmz28/CarWithin?label=release)](https://github.com/xmz28/CarWithin/releases/tag/v1.0.11)
+[![Platform: iOS 16.0+](https://img.shields.io/badge/iOS-16.0%2B-blue)](#download-and-install) [![Status: released](https://img.shields.io/badge/status-released-brightgreen)](#quick-start) [![Release](https://img.shields.io/github/v/release/xmz28/CarWithin?label=release)](https://github.com/xmz28/CarWithin/releases/tag/v1.1.0)
 
 CarWithin runs CarPlay on the same iPhone that generates its interface. Use CarPlay directly on your iPhone for navigation and music, or send the display to a head unit, tablet, computer, or another phone on the local network. A receiving browser can send touch input back to CarPlay.
 
@@ -14,17 +14,26 @@ CarWithin runs CarPlay on the same iPhone that generates its interface. Use CarP
 
 ### iPhone / iPad
 
-[Download iOS 1.0.11 (build 23)](https://github.com/xmz28/CarWithin/releases/tag/v1.0.11)
+[Download iOS 1.1.0 (build 24)](https://github.com/xmz28/CarWithin/releases/tag/v1.1.0)
 
-- Under Assets, download `CarWithin-1.0.11-unsigned.ipa`, then sign and install it with your usual sideloading tool. To update an existing installation, reuse the same bundle ID and a compatible signing configuration.
+- Under Assets, download `CarWithin-1.1.0-unsigned.ipa`, then sign and install it with your usual sideloading tool. To update an existing installation, reuse the same bundle ID and a compatible signing configuration.
 - Requires iOS/iPadOS 16.0 or later on arm64. On-device CarPlay, audio, and background behavior are not fully tested on iOS 16.x. CarWithin uses private iOS interfaces, so compatibility may need to be rechecked after an OS update.
 
 ### Android
 
-[Download Android 1.0.10 APK](https://github.com/xmz28/CarWithin/releases/download/android-v1.0.10/CarWithin-Android-1.0.10.apk) · [Release notes](https://github.com/xmz28/CarWithin/releases/tag/android-v1.0.10) · [Matching source](https://github.com/xmz28/CarWithin/releases/download/android-v1.0.10/CarWithin-Android-1.0.10-source.zip) · [Setup and dashboard compatibility](android/README.en.md)
+[Download Android 1.0.11 APK](https://github.com/xmz28/CarWithin/releases/download/android-v1.0.11/CarWithin-Android-1.0.11.apk) · [Release notes](https://github.com/xmz28/CarWithin/releases/tag/android-v1.0.11) · [Matching source](https://github.com/xmz28/CarWithin/releases/download/android-v1.0.11/CarWithin-Android-1.0.11-source.zip) · [Setup and dashboard compatibility](android/README.en.md)
 
 - Requires Android 8.0 or later. Running CarLife on the same phone requires a compatible CarLife component.
 - If you already have the public build installed, go to Settings → About → Check for updates.
+
+## 1.1.0 Updates
+
+- Start or stop CarPlay directly from Shortcuts. Fixed the overlay left behind when closing Picture in Picture.
+- Added experimental CFMOTO 800MT-X, Voge 250RR, and direct CarLink output. Expanded dashboard auto-start.
+- Improved CarPlay startup and ANT reconnection, and reduced the download size.
+
+<details>
+<summary>Previous releases</summary>
 
 ## What’s new in iOS 1.0.11
 
@@ -50,9 +59,6 @@ See [source builds and MFi identity](SOURCE-BUILD.md#ios) for development.
 - Added a KOVE 800X Hard profile with 592×800 portrait H.264 output. The contributor confirmed projection on a vehicle with the public iOS release.
 - Updated Shouqu recovery and experimental profiles. Vehicle testing is still pending.
 - Improved first-frame recovery and ANT data reconnection. First-frame compatibility passed on a newer iPhone. Older iPhones and ANT hardware still need testing.
-
-<details>
-<summary>Earlier changes (1.0.5–1.0.8)</summary>
 
 ## What’s new in 1.0.8
 
@@ -151,6 +157,7 @@ Vehicle presets marked **Experimental** need an on-dashboard video test or have 
 ## Other output methods
 
 - **Wireless CarLife.** For compatible head units, connect the head unit and iPhone to the same Wi-Fi. Select CarLife in CarWithin, open CarLife on the head unit, then start CarPlay. CarWithin can discover the head unit or use an IP address you enter. CarLife carries video and touch input, with H.264 up to 1080p at 30 FPS. Audio can play through the head unit's Bluetooth connection.
+- **CarLink (experimental).** Optional direct output for head units that expose an ICCOA CarLink session on the current Wi-Fi network. Sustained video and touch input still require vehicle testing. [Setup and build instructions](docs/carlink-direct.md)
 - **AirPlay (experimental).** Select AirPlay and start CarPlay. When the display is ready, use the AirPlay picker on the main screen to select a video receiver on the same network. AirPlay video is buffered. Touch input stays on the iPhone, and audio follows the iPhone or head unit Bluetooth route.
 
 Fixed display sizes support common landscape and portrait aspect ratios.
@@ -239,7 +246,11 @@ Development and testing contributions: [yiquchangge1](https://github.com/yiqucha
 
 [lnuygah](https://github.com/lnuygah) (Honda NS150GX 2025 adaptation and vehicle testing), [CoolTian20](https://github.com/CoolTian20) (Cyclone RT150E portrait preset), [shado1111w](https://github.com/shado1111w) (ZEEHO AE5i Pro 6.2-inch preset), [xxjtong](https://github.com/xxjtong) (KOVE 800X Hard dashboard source and vehicle testing), [qwer2y](https://github.com/qwer2y) (KOVE 450RR Isle of Man II H.264 adaptation, reconnect recovery, and vehicle testing), [jm9h5z47tm-dev](https://github.com/jm9h5z47tm-dev) (ZEEHO AE4i Pro+ handshake fix and AE6 Pro handlebar controls with vehicle testing).
 
-Leon (adaptation source code for 10 experimental dashboard presets), [XiAn-JackMa](https://github.com/XiAn-JackMa) (volume-button mapping, automatic volume restore, and CFMOTO 150SCF vehicle testing), [JerryFake](https://github.com/JerryFake) (ZXMOTO 820R dashboard adaptation and vehicle testing), [nfx3636245877-dotcom](https://github.com/nfx3636245877-dotcom) (background BMS overlay rendering and vehicle feedback).
+Leon (adaptation source code for 10 experimental dashboard presets), [XiAn-JackMa](https://github.com/XiAn-JackMa) (volume-button mapping, automatic volume restore, and CFMOTO 150SCF vehicle testing), [JerryFake](https://github.com/JerryFake) (ZXMOTO 820R dashboard adaptation and vehicle testing), [nfx3636245877-dotcom](https://github.com/nfx3636245877-dotcom) (background BMS overlay rendering and vehicle feedback, ANT reconnect on foreground).
+
+[kanen321](https://github.com/kanen321) (CFMOTO 800MT-X instrument support, dual-channel keepalive and portrait layout), [silas-zones](https://github.com/silas-zones) (Voge 250RR instrument support and on-bike test-pattern verification), [FANpingan](https://github.com/FANpingan) (Android Honor CarLife adapter connection fix).
+
+[Yont502](https://github.com/Yont502) (ZEEHO AE3/AE3i five-inch profiles and protocol validation), [zhanxin-xu](https://github.com/zhanxin-xu) (Android KOVE 450RR Man Island first generation, EasyConn Bluetooth and full Amap layout), [lzmdps](https://github.com/lzmdps) (Full Amap layout for OPPO Car+ on Android), [zzw757026112-oss](https://github.com/zzw757026112-oss) (iOS 16 startup sequencing reference from CarWithinPro).
 
 ## Check for updates and install a newer version
 

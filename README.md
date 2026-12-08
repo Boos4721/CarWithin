@@ -2,7 +2,7 @@
 
 [English](README.en.md) · **简体中文**
 
-[![Platform: iOS 16.0+](https://img.shields.io/badge/iOS-16.0%2B-blue)](#下载与安装) [![Status: released](https://img.shields.io/badge/status-released-brightgreen)](#快速开始) [![Release](https://img.shields.io/github/v/release/xmz28/CarWithin?label=release)](https://github.com/xmz28/CarWithin/releases/tag/v1.0.11)
+[![Platform: iOS 16.0+](https://img.shields.io/badge/iOS-16.0%2B-blue)](#下载与安装) [![Status: released](https://img.shields.io/badge/status-released-brightgreen)](#快速开始) [![Release](https://img.shields.io/github/v/release/xmz28/CarWithin?label=release)](https://github.com/xmz28/CarWithin/releases/tag/v1.1.0)
 
 CarWithin 在同一台 iPhone 上启动、显示和触控本机 CarPlay。你可以直接在 iPhone 上用导航、音乐等 CarPlay 应用，也可以把画面送到同一局域网的车机浏览器、平板、电脑或另一台手机。浏览器接收支持触控回传。
 
@@ -14,17 +14,26 @@ CarWithin 在同一台 iPhone 上启动、显示和触控本机 CarPlay。你可
 
 ### iPhone / iPad
 
-[下载 iOS 1.0.11（构建 23）](https://github.com/xmz28/CarWithin/releases/tag/v1.0.11)
+[下载 iOS 1.1.0（构建 24）](https://github.com/xmz28/CarWithin/releases/tag/v1.1.0)
 
-- 在发布页的 Assets 下载 `CarWithin-1.0.11-unsigned.ipa`，用你原来的侧载工具签名并安装。覆盖更新时，请沿用原来的 Bundle ID 和兼容的签名配置。
+- 在发布页的 Assets 下载 `CarWithin-1.1.0-unsigned.ipa`，用你原来的侧载工具签名并安装。覆盖更新时，请沿用原来的 Bundle ID 和兼容的签名配置。
 - 最低安装要求为 iOS/iPadOS 16.0（arm64）。iOS 16.x 上的本机 CarPlay、声音和后台行为尚未全面实测。CarWithin 使用 iOS 私有接口，系统更新后可能需要重新验证兼容性。
 
 ### Android
 
-[下载 Android 1.0.10 APK](https://github.com/xmz28/CarWithin/releases/download/android-v1.0.10/CarWithin-Android-1.0.10.apk) · [发布说明](https://github.com/xmz28/CarWithin/releases/tag/android-v1.0.10) · [对应源码](https://github.com/xmz28/CarWithin/releases/download/android-v1.0.10/CarWithin-Android-1.0.10-source.zip) · [安装与仪表兼容说明](android/README.md)
+[下载 Android 1.0.11 APK](https://github.com/xmz28/CarWithin/releases/download/android-v1.0.11/CarWithin-Android-1.0.11.apk) · [发布说明](https://github.com/xmz28/CarWithin/releases/tag/android-v1.0.11) · [对应源码](https://github.com/xmz28/CarWithin/releases/download/android-v1.0.11/CarWithin-Android-1.0.11-source.zip) · [安装与仪表兼容说明](android/README.md)
 
 - 最低支持 Android 8.0。同机 CarLife 需要兼容的车联组件。
 - 已安装公开版的用户可在「设置 → 关于 → 检查更新」升级。
+
+## 1.1.0 更新
+
+- 快捷指令可直接启动或停止 CarPlay，修复关闭画中画后的残影。
+- 新增春风 800MT-X、无极 250RR 和 CarLink 直连实验档，扩展仪表自动启动。
+- 改善 CarPlay 启动和 ANT 重连，并缩小安装包。
+
+<details>
+<summary>历史版本更新</summary>
 
 ## 1.0.11 更新
 
@@ -51,9 +60,6 @@ CarWithin 在同一台 iPhone 上启动、显示和触控本机 CarPlay。你可
 - **凯越 800X 硬汉**：新增 592×800 竖屏 H.264 预设。贡献者已用公开版复测出画。
 - **首驱仪表**：调整 4.3 寸回连，5 寸提供 H.264 和 JPEG 实验档，6.2 寸按上报尺寸协商。仍待实车复测。
 - 改善本机 CarPlay 首帧恢复与 ANT 实时数据重连。新版 iPhone 首帧兼容性已验证，旧 iPhone 和 ANT 实板仍待测试。
-
-<details>
-<summary>旧版更新记录（1.0.5–1.0.8）</summary>
 
 ## 1.0.8 更新
 
@@ -153,6 +159,7 @@ CarPlay 运行中部分连接设置会锁定，停止后再修改。CarPlay 外�
 ## 其他输出方式
 
 - **无线 CarLife。** 适用于兼容无线 CarLife 的车机。让车机与 iPhone 连到同一 Wi-Fi，在 CarWithin 选择 CarLife，再打开车机上的 CarLife，最后启动本机 CarPlay。车机 IP 可手动填写，留空时自动发现。画面与触控走 CarLife，声音可以走车机蓝牙。输出最高为 H.264、1080p、30 FPS。
+- **CarLink（实验）。** 可选的 iPhone 直连输出，适用于在当前 Wi-Fi 提供 ICCOA CarLink 会话的车机。对应车型的持续出画与触控仍待验证。 [连接和构建说明](docs/carlink-direct.md)
 - **AirPlay（实验）。** 在输出方式选择 AirPlay，启动 CarPlay 并等待画面就绪。在主界面连接卡片点 AirPlay 图标，选取同一网络中的视频接收器。AirPlay 画面有缓冲，触控仍在 iPhone 上完成，声音沿用 iPhone 或车机蓝牙。
 
 ### 主要适配车型
@@ -243,7 +250,11 @@ iPhone 加入仪表 Wi-Fi，在「当前输出」选择对应春风尺寸，开�
 
 [lnuygah](https://github.com/lnuygah)（本田 NS150GX（25 款）适配与实车测试）、[CoolTian20](https://github.com/CoolTian20)（赛科龙 RT150E 竖屏档位）、[shado1111w](https://github.com/shado1111w)（极核 AE5i Pro 6.2 寸档位）、[xxjtong](https://github.com/xxjtong)（凯越 800X 硬汉仪表适配源码与实车测试）、[qwer2y](https://github.com/qwer2y)（凯越 450RR 曼岛Ⅱ H.264 适配、断线恢复与实车测试）、[jm9h5z47tm-dev](https://github.com/jm9h5z47tm-dev)（极核 AE4i Pro+ 握手修复与 AE6 Pro 车把按键实测）。
 
-Leon（提供 10 个实验仪表档位的适配源码）、[XiAn-JackMa](https://github.com/XiAn-JackMa)（车把音量键映射、自动拨回与春风 150SCF 实测）、[JerryFake](https://github.com/JerryFake)（张雪 820R 仪表适配与实车测试）、[nfx3636245877-dotcom](https://github.com/nfx3636245877-dotcom)（BMS 后台卡片渲染优化与实车反馈）。
+Leon（提供 10 个实验仪表档位的适配源码）、[XiAn-JackMa](https://github.com/XiAn-JackMa)（车把音量键映射、自动拨回与春风 150SCF 实测）、[JerryFake](https://github.com/JerryFake)（张雪 820R 仪表适配与实车测试）、[nfx3636245877-dotcom](https://github.com/nfx3636245877-dotcom)（BMS 后台卡片渲染、ANT 回前台重连与实车反馈）。
+
+[kanen321](https://github.com/kanen321)（春风 800MT-X 仪表适配、双通道保活与竖屏画幅）、[silas-zones](https://github.com/silas-zones)（无极 250RR 仪表适配及实车测试图案验证）、[FANpingan](https://github.com/FANpingan)（Android 荣耀 CarLife 转换盒连接修复）。
+
+[Yont502](https://github.com/Yont502)（极核 AE3／AE3i 五寸档位与协议验证）、[zhanxin-xu](https://github.com/zhanxin-xu)（Android 凯越 450RR 曼岛一代、亿连蓝牙和高德完整地图适配）、[lzmdps](https://github.com/lzmdps)（Android OPPO Car+ 的高德完整地图适配）、[zzw757026112-oss](https://github.com/zzw757026112-oss)（CarWithinPro 的 iOS 16 启动时序修复参考）。
 
 ## 检查更新与安装新版
 
