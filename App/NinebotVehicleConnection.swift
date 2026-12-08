@@ -53,12 +53,10 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
     @Published var logsBluetoothFrames: Bool {
         didSet { defaults.set(logsBluetoothFrames, forKey: Self.frameLoggingKey) }
     }
-    @Published private(set) var handlebarMediaKeysEnabled: Bool
     var canQuickRePair: Bool { canChooseVehicle && garage.selected != nil && finder.stage == .idle }
     var onLog: ((String) -> Void)?
     var onSelectionChanged: (() -> Void)?
     var onNavigationConfirmed: (() -> Void)?
-    var onHandlebarControl: ((NinebotMediaKey) -> Void)?
 
     /// Includes the short hotspot bring-up period after the navigation ACK.
     var isPreparingProjection: Bool { purpose == .projection && wantsSession && !disconnecting }
@@ -97,7 +95,6 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
     private static let writeID = CBUUID(string: "6E400002-B5A3-F393-E0A9-E50E24DCCA9E")
     private static let notifyID = CBUUID(string: "6E400003-B5A3-F393-E0A9-E50E24DCCA9E")
     private static let garageKey = "ninebot.vehicle.selection"
-    private static let mediaKeysKey = "ninebot.handlebar.media-keys"
     private static let frameLoggingKey = "ninebot.diagnostics.logFrames"
     private static let logTimeFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -109,7 +106,6 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
     private let defaults: UserDefaults
     private let keyStore: NinebotVehicleKeyStore
     private let profileGarageKey: String
-    private let profileMediaKeysKey: String
     let profileSuffix: String
     private var purpose: Purpose?
     private var attemptVehicle: NinebotVehicle?
@@ -156,24 +152,16 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
     private var endingAfterExitReply = false
     private var endingAfterStopWrite = false
     private var stopWriteSubmitted = false
-    private var mediaRefreshTask: Task<Void, Never>?
-    private var observedMediaKey: NinebotMediaKey?
-    private var observedMediaKeyFirstAt: TimeInterval?
-    private var observedMediaKeyLastAt: TimeInterval?
-    private var observedMediaKeyCount = 0
-    private var observedMediaKeyFlush: DispatchWorkItem?
 
     init(defaults: UserDefaults = .standard, profileSuffix: String = "") {
         self.defaults = defaults
         logsBluetoothFrames = defaults.bool(forKey: Self.frameLoggingKey)
         self.profileSuffix = profileSuffix
         profileGarageKey = Self.garageKey + profileSuffix
-        profileMediaKeysKey = Self.mediaKeysKey + profileSuffix
         keyStore = NinebotVehicleKeyStore(profileSuffix: profileSuffix)
         garage = defaults.data(forKey: profileGarageKey)
             .flatMap { try? JSONDecoder().decode(NinebotVehicleSelection.self, from: $0) }
             ?? NinebotVehicleSelection()
-        handlebarMediaKeysEnabled = defaults.bool(forKey: profileMediaKeysKey)
         super.init()
         if garage.selected != nil { status = "启动投屏时将自动连接车辆。" }
     }
@@ -191,50 +179,6 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
     }
 
     func clearDebugLogs() { debugLogs.removeAll() }
-
-    private func recordMediaKey(_ key: NinebotMediaKey) {
-        let now = ProcessInfo.processInfo.systemUptime
-        if observedMediaKey != key { flushObservedMediaKey() }
-        if observedMediaKey == nil {
-            observedMediaKey = key
-            observedMediaKeyFirstAt = now
-            observedMediaKeyCount = 0
-        }
-        observedMediaKeyCount += 1
-        observedMediaKeyLastAt = now
-        observedMediaKeyFlush?.cancel()
-        let lastAt = now
-        let work = DispatchWorkItem { [weak self] in
-            guard let self, self.observedMediaKeyLastAt == lastAt else { return }
-            self.flushObservedMediaKey()
-        }
-        observedMediaKeyFlush = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.65, execute: work)
-    }
-
-    private func flushObservedMediaKey() {
-        observedMediaKeyFlush?.cancel()
-        observedMediaKeyFlush = nil
-        guard let key = observedMediaKey,
-              let firstAt = observedMediaKeyFirstAt,
-              let lastAt = observedMediaKeyLastAt else { return }
-        let title: String
-        switch key {
-        case .playPause: title = "播放/暂停"
-        case .previous: title = "上一曲"
-        case .next: title = "下一曲"
-        case .volumeUp: title = "音量＋"
-        case .volumeDown: title = "音量－"
-        }
-        let durationMS = Int((lastAt - firstAt) * 1000)
-        let meanIntervalMS = observedMediaKeyCount > 1
-            ? Int((lastAt - firstAt) * 1000 / Double(observedMediaKeyCount - 1)) : 0
-        logBLE("车把媒体键观测：\(title)，\(observedMediaKeyCount) 帧，跨度 \(durationMS) ms，平均间隔 \(meanIntervalMS) ms")
-        observedMediaKey = nil
-        observedMediaKeyFirstAt = nil
-        observedMediaKeyLastAt = nil
-        observedMediaKeyCount = 0
-    }
 
     /// Explicit user action. The target UUID remains fixed across bounded retries.
     func rePairSelectedVehicle() {
@@ -486,12 +430,7 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
     func stopProjection() {
         pendingProjection = nil
         guard purpose == .projection, wantsSession else { return }
-        if handlebarMediaKeysEnabled, authenticated {
-            try? send(command: 0x90, destination: 0x04, index: 0x01, payload: Data([0, 3]))
-        }
         wantsSession = false
-        mediaRefreshTask?.cancel()
-        mediaRefreshTask = nil
         reconnectTask?.cancel()
         reconnectTask = nil
         reconnectAfterDisconnect = false
@@ -518,40 +457,6 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
         do {
             try send(command: 0x71, destination: 0x23, payload: Data([0]))
         } catch { finishDisconnect(message: "已断开；停止指令未能发送。") }
-    }
-
-    func setHandlebarMediaKeysEnabled(_ enabled: Bool) {
-        handlebarMediaKeysEnabled = enabled
-        defaults.set(enabled, forKey: profileMediaKeysKey)
-        guard purpose == .projection, wantsSession, authenticated else { return }
-        if enabled { startMediaSession() }
-        else {
-            mediaRefreshTask?.cancel()
-            mediaRefreshTask = nil
-            try? send(command: 0x90, destination: 0x04, index: 0x01, payload: Data([0, 3]))
-        }
-    }
-
-    private func startMediaSession() {
-        guard handlebarMediaKeysEnabled, phase == .active, authenticated, wantsSession else { return }
-        mediaRefreshTask?.cancel()
-        let info = Data([0x01,0x07,0x43,0x61,0x72,0x50,0x6c,0x61,0x79,
-                         0x02,0x01,0x20,0x03,0x01,0x20,
-                         0x04,0x08,0,0,0,0,0,0,0,0,
-                         0x05,0x08,0,0,0,0,0,0,0,0])
-        do {
-            try send(command: 0x90, destination: 0x04, index: 0x01, payload: Data([0, 2]))
-            try send(command: 0x90, destination: 0x04, index: 0x02, payload: info)
-        } catch { logBLE("媒体按键会话启动失败：\(error.localizedDescription)"); return }
-        mediaRefreshTask = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-                guard !Task.isCancelled, let self, self.phase == .active,
-                      self.wantsSession, self.handlebarMediaKeysEnabled else { return }
-                do { try self.send(command: 0x90, destination: 0x04, index: 0x02, payload: info) }
-                catch { self.logBLE("媒体信息刷新失败：\(error.localizedDescription)"); return }
-            }
-        }
     }
 
     private func transition(_ next: Phase, _ message: String) {
@@ -682,7 +587,6 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
                     reconnectCount = 0
                     transition(.active, "仪表已确认导航开启。")
                     onNavigationConfirmed?()
-                    if handlebarMediaKeysEnabled { startMediaSession() }
                 }
                 // STOP has the same empty ACK as START. An older START ACK can
                 // arrive here, so it must never clear a still-queued STOP or be
@@ -691,17 +595,6 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
             return
         }
         guard frame.src == 0x04 else { return }
-        if VehicleNavigationPolicy.permitsIncomingMediaKey(frame, authenticated: authenticated,
-                                                            wantsNavigation: purpose == .projection && wantsSession) {
-            let control = NinebotMediaKey(rawValue: frame.payload[0])
-            do { try send(command: 0x90, destination: 0x04, index: 0, payload: Data([0, 0])) }
-            catch { logBLE("按键 ACK 发送失败：\(error.localizedDescription)") }
-            if let control {
-                recordMediaKey(control)
-                onHandlebarControl?(control)
-            }
-            return
-        }
         do {
             switch (phase, frame.command) {
             case (.preparing, 0x5b):
@@ -939,8 +832,6 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
     }
 
     private func resetAttempt() {
-        mediaRefreshTask?.cancel()
-        mediaRefreshTask = nil
         epoch &+= 1
         readyForButtonPress = false
         pairingReadiness = nil

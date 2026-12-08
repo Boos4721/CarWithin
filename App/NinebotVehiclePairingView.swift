@@ -53,29 +53,12 @@ struct NinebotVehiclePairingView: View {
     private func content(now: TimeInterval) -> some View {
         Form {
             statusSection
-            handlebarMediaSection
             progressSection
             finderSection
             successSection
             pairingControls(now: now)
             scanDiagnosticsSection(now: now)
             savedVehiclesSection
-        }
-    }
-
-    private var handlebarMediaSection: some View {
-        Section("车把媒体按键（实验）") {
-            Toggle("接收九号车把按键", isOn: Binding(
-                get: { connection.handlebarMediaKeysEnabled },
-                set: { connection.setHandlebarMediaKeysEnabled($0) }
-            ))
-            .disabled(locked)
-            Label("按键映射", systemImage: "steeringwheel")
-                .font(.subheadline.weight(.semibold))
-            Text("上一曲 / 下一曲：左右移动焦点\n音量＋ / 音量－：上下移动焦点\n单击播放键：选择　·　双击：回到主页\n长按播放键：呼出 Siri")
-                .font(.footnote)
-            Text("启用后会向车辆发送媒体状态以激活按键上报。长按 Siri 需要车辆固件持续上报按键；功能仅适用于已验证的车型和固件。")
-                .font(.footnote).foregroundStyle(.secondary)
         }
     }
 
