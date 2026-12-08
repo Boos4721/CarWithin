@@ -26,7 +26,7 @@ final class PairingTests: XCTestCase {
         XCTAssertThrowsError(try receiver.receive(Data()))
     }
     func testPairVerifyTrustedControllerAndKeyDirections() throws { try verify(known: true) }
-    func testPairVerifyRejectsUnknownController() throws { try verify(known: false) }
+    func testPairVerifyRequestsSetupForUnknownController() throws { try verify(known: false) }
     func testPairVerifyRejectsOutOfSequence() {
         let server = PairVerify(identifier: "receiver", signingKey: .init(), lookup: { _ in nil })
         XCTAssertThrowsError(try server.handle(TLV8.encode([(6, Data([3])), (5, Data(count: 16))])))
@@ -53,7 +53,11 @@ final class PairingTests: XCTestCase {
             using: encryptionKey, nonce: PairVerify.nonce("PV-Msg03"))
         let m3 = TLV8.encode([(6, Data([3])), (5, m3Box.ciphertext + m3Box.tag)])
         if !known {
-            XCTAssertThrowsError(try server.handle(m3)); XCTAssertNil(server.keys); return
+            let response = try TLV8.decode(server.handle(m3))
+            XCTAssertEqual(response[6], Data([2]))
+            XCTAssertEqual(response[7], Data([1]))
+            XCTAssertNil(server.keys)
+            return
         }
         XCTAssertEqual(try TLV8.decode(server.handle(m3))[6], Data([4]))
         let keys = try XCTUnwrap(server.keys)
