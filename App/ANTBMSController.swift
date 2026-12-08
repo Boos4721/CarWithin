@@ -293,7 +293,7 @@ final class ANTBMSController: NSObject {
                         [SettingsSection("实时参数", footer: "仅显示所选协议已返回的字段。蚂蚁、蓝宝和陆行保留原厂电流符号；其他适配器以放电为正。", [.note(self.bmsDetails)])]
                     }
                 }
-            ])]
+            ] + (self.liveActivityRows?() ?? []))]
         }
         root.onLeave = { [weak self, weak root] in
             guard let self, let root, root.navigationController?.presentingViewController == nil,
