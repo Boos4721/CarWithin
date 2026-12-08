@@ -37,6 +37,7 @@ jobs:
           swift --version
 
       - name: Stage bundled MFi identity
+        if: vars.IPA_ARTIFACT_RECIPIENT != ''
         shell: bash
         env:
           MFI_CERTIFICATE_P7B_BASE64: ${{ secrets.MFI_CERTIFICATE_P7B_BASE64 }}
@@ -76,15 +77,6 @@ jobs:
             cd "$package_root"
             ditto -c -k --keepParent Payload "$GITHUB_WORKSPACE/artifacts/CarWithin-ios16-mfi-unsigned.ipa"
           )
-          shasum -a 256 artifacts/CarWithin-ios16-mfi-unsigned.ipa > artifacts/SHA256SUMS.txt
-          git rev-parse HEAD > artifacts/source-commit.txt
-          cp App/CarWithin.entitlements artifacts/required-entitlements.plist
-          cp Tools/package_identity.py artifacts/
-          printf '%s\n' 'Unsigned iOS build with the configured MFi identity bundled.' \
-            'Re-sign with your signing certificate before installation.' \
-            'Local packaging: python3 package_identity.py SOURCE.ipa --identity-directory LOCAL_FOLDER --output bundled-identity-unsigned.ipa (requires cryptography).' \
-            'Wi-Fi features require Hotspot Configuration and Access WiFi Information signing capabilities.' \
-            > artifacts/INSTALL.txt
 
       - name: Package TrollStore TIPA for supported iOS 16 devices
         shell: bash
@@ -101,20 +93,43 @@ jobs:
             cd "$package_root"
             ditto -c -k --keepParent Payload "$GITHUB_WORKSPACE/artifacts/CarWithin-trollstore-ios16.tipa"
           )
-          shasum -a 256 artifacts/CarWithin-trollstore-ios16.tipa >> artifacts/SHA256SUMS.txt
-          printf '%s\n' \
-            'TrollStore TIPA with the project Wi-Fi and App Group entitlements fakesigned into the app executable.' \
-            'Install only with TrollStore on a supported device/firmware. TrollStore supports iOS 16.0–16.6.1 and iOS 16.7 RC (20H18); other iOS 16.7 builds are not supported by TrollStore.' \
-            'The app minimum OS is iOS 16.0. Same-device CarPlay and background behavior still need device testing.' \
-            'The configured MFi identity is bundled. This TIPA contains a private credential; keep it private.' \
-            > artifacts/TROLLSTORE-INSTALL.txt
-          rm -rf App/BundledIdentity
 
-      - name: Upload IPA and build logs
-        if: always()
+      - name: Prepare public packages and encrypted MFi copies
+        env:
+          RECIPIENT_CERTIFICATE: ${{ vars.IPA_ARTIFACT_RECIPIENT }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$RECIPIENT_CERTIFICATE" > "$RUNNER_TEMP/recipient.pem"
+          for format in ipa tipa; do
+            mkdir -p "delivery/$format"
+            for package in artifacts/*."$format"; do
+              name=$(basename "$package")
+              if [[ -n "$RECIPIENT_CERTIFICATE" ]]; then
+                openssl smime -encrypt -binary -aes256 -outform DER \
+                  -in "$package" -out "delivery/$format/$name.p7m" "$RUNNER_TEMP/recipient.pem"
+                (cd artifacts && shasum -a 256 "$name") > "delivery/$format/MFi-SHA256SUMS.txt"
+                zip -qd "$package" 'Payload/TDSCarKit.app/certificate.p7b' \
+                  'Payload/TDSCarKit.app/leaf.cer' 'Payload/TDSCarKit.app/private.x963'
+              fi
+              public_name="CarWithin.$format"
+              mv "$package" "delivery/$format/$public_name"
+              (cd "delivery/$format" && shasum -a 256 "$public_name" > SHA256SUMS.txt)
+            done
+            git rev-parse HEAD > "delivery/$format/source-commit.txt"
+          done
+
+      - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: CarWithin-ninebot-ant-bms-${{ github.run_number }}
-          path: artifacts/
-          if-no-files-found: warn
+          name: CarWithin-IPA-${{ github.run_number }}
+          path: delivery/ipa/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload TIPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: CarWithin-TIPA-${{ github.run_number }}
+          path: delivery/tipa/
+          if-no-files-found: error
           retention-days: 14
