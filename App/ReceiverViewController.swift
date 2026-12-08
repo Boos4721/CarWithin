@@ -2489,7 +2489,6 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         ninebotVehicle.onHandlebarControl = { [weak self] key in
             DispatchQueue.main.async { self?.handleNinebotHandlebarKey(key) }
         }
-        ninebotVehicle.onSelectionChanged = { [weak self] in self?.saveActiveVehicleProfile() }
         ninebotVehicle.onNavigationConfirmed = { [weak self, weak ninebotVehicle] in
             guard let self, let ninebotVehicle, self.ninebotVehicle === ninebotVehicle,
                   self.running, self.retriesNinebotNavigation else { return }
