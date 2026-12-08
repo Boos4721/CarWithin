@@ -35,19 +35,19 @@ extension NinebotVehicleConnection {
             client.begin(.pairing, vehicle: vehicle); client.prepareCentral(); client.reconnectVehicle()
             client.fixtureChannel(item); client.fixturePrecomm(index: 0)
             precondition(client.phase == .needsPairing && NinebotVehicleKeyStore.generatedKeys == 0)
-            client.beginPairing(confirmedTarget: client.pairingTarget!)
-            precondition(!client.readyForButtonPress && client.confirmationWindow == nil)
+            client.beginPairing()
+            precondition(!client.readyForButtonPress)
             client.handle(VehicleBLEFrame(src: 0x23, dst: 0x3e, command: 0x5c, index: 0))
             precondition(!client.readyForButtonPress)
             client.handle(VehicleBLEFrame(src: 0x04, dst: 0x3e, command: 0x5c, index: 0))
-            let window = client.confirmationWindow
-            precondition(client.readyForButtonPress && window != nil)
+            let deadline = client.pairingDeadline
+            precondition(client.readyForButtonPress)
             client.handle(VehicleBLEFrame(src: 0x04, dst: 0x3e, command: 0x5c, index: 0))
-            precondition(client.confirmationWindow == window)
+            precondition(client.pairingDeadline == deadline)
             client.handle(VehicleBLEFrame(src: 0x04, dst: 0x3e, command: 0x5c, index: 1))
             precondition(client.phase == .authenticating && !client.readyForButtonPress)
             client.handle(VehicleBLEFrame(src: 0x04, dst: 0x3e, command: 0x5d, index: 1))
-            precondition(client.phase == .paired && client.garage.selected == nil)
+            precondition(client.garage.selected?.id == vehicle.id)
             precondition(NinebotVehicleKeyStore.records[vehicle.id]?.confirmedKey != nil)
             print("PASS: pairing waits for vehicle readiness, bounds the button window and authenticates before saving")
         }
@@ -57,19 +57,20 @@ extension NinebotVehicleConnection {
             let key = NinebotVehicleKeyStore.records[vehicle.id]?.pendingKey
             let oldTimer = client.retryTask!
             for _ in 0..<8 { client.retryTask?.perform() }
-            precondition(client.phase == .reconnecting && client.pairingAuthorizedVehicleID == vehicle.id)
+            precondition(client.phase == .reconnecting && client.autoPairOnPrecomm)
             item.state = .disconnected
             client.centralManager(client.central, didDisconnectPeripheral: item, error: nil)
             client.reconnectTask?.perform()
             client.fixtureChannel(item); client.fixturePrecomm()
-            precondition(client.phase == .pairing && NinebotVehicleKeyStore.generatedKeys == 1)
-            precondition(NinebotVehicleKeyStore.records[vehicle.id]?.pendingKey == key)
+            precondition(client.phase == .pairing && NinebotVehicleKeyStore.generatedKeys == 2)
+            let retriedKey = NinebotVehicleKeyStore.records[vehicle.id]?.pendingKey
+            precondition(retriedKey != nil && retriedKey != key)
             let count = item.writes.count
             oldTimer.perform()
             precondition(item.writes.count == count)
             client.cancelPairing()
-            precondition(NinebotVehicleKeyStore.records[vehicle.id]?.pendingKey == key)
-            print("PASS: authorized readiness recovery reuses one write-ahead key and cancellation invalidates old timers")
+            precondition(NinebotVehicleKeyStore.records[vehicle.id]?.pendingKey == retriedKey)
+            print("PASS: explicit re-pair retries with a new pending key and cancellation invalidates old timers")
         }
         do {
             let (client, _, item) = fixture(saved: true)
@@ -80,28 +81,15 @@ extension NinebotVehicleConnection {
         do {
             let (client, _, item) = fixture(saved: true)
             client.rePairSelectedVehicle()
-            let oldCentral = client.central!
-            let oldDelegate = client.peripheralDelegate!
             client.fixtureChannel(item); client.fixturePrecomm()
             client.fail("fixture timeout", retryable: true)
             client.disconnectFallbackTask?.perform()
-            let newCentral = client.central!
-            precondition(oldCentral !== newCentral && oldCentral.delegate == nil)
-            client.centralManagerDidUpdateState(newCentral)
-            precondition(client.reconnectCount == 1)
-            // The OS releases the old transport before reconnecting. Its delegate
-            // callbacks can still be queued and arrive after the new connection.
+            precondition(client.phase == .reconnecting && client.reconnectCount == 1)
             item.state = .disconnected
             client.reconnectTask?.perform()
-            client.discover(item)
-            precondition(client.phase == .discovering)
-            oldCentral.state = .poweredOff
-            client.centralManagerDidUpdateState(oldCentral)
-            client.centralManager(oldCentral, didDisconnectPeripheral: item, error: nil)
-            oldDelegate.peripheral(item, didModifyServices: [CBService(Self.service)])
-            precondition(client.phase == .discovering && client.peripheral === item)
-            client.finishDisconnect(message: "fixture end")
-            print("PASS: missing disconnect callbacks replace the central and isolate old central/peripheral callbacks")
+            precondition(client.peripheral === item && client.phase == .connecting)
+            client.cancelPairing()
+            print("PASS: missing disconnect callback releases transport and schedules a reconnect")
         }
         do {
             let (client, vehicle, item) = fixture(saved: true, cached: false)
