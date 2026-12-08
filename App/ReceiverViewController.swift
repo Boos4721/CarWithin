@@ -4504,24 +4504,8 @@ extension ReceiverViewController {
                 .guide(CWL("添加打开 App 的操作"), icon: ("app", .systemIndigo),
                        CWL("在 iOS 17 或更高版本上选择「立即运行」。添加「打开 CarWithin」操作并保存。在 iOS 16 上，连接后轻点通知确认运行。")),
                 .guide(CWL("找不到车辆蓝牙时"), icon: ("wifi", .systemBlue),
-                       CWL("可将触发条件改为「无线局域网」，选定车辆 Wi-Fi，再添加 CarWithin 的「启动本机 CarPlay」。动作会沿用 App 当前选中的输出档位。")),
-                .externalLink(CWL("打开快捷指令"), icon: ("arrow.up.forward.app", .systemIndigo)) { [weak self] in
-                    self?.openShortcutsForBikeLaunch()
-                }
+                       CWL("可将触发条件改为「无线局域网」，选定车辆 Wi-Fi，再添加 CarWithin 的「启动本机 CarPlay」。动作会沿用 App 当前选中的输出档位。"))
             ])]
-        }
-    }
-
-    private func openShortcutsForBikeLaunch() {
-        guard let navigation = settingsNavigation else { return }
-        UIApplication.shared.open(URL(string: "shortcuts://")!) { [weak self, weak navigation] opened in
-            guard let self, let navigation, self.settingsNavigation === navigation else { return }
-            if opened {
-                // A subsequent foreground launch can now run the usual dashboard detection.
-                navigation.dismiss(animated: false) { self.settingsDismissed() }
-            } else {
-                self.alert(CWL("无法打开快捷指令"), CWL("请在 iPhone 上安装或打开 Apple 的「快捷指令」，然后在「自动化」中添加车辆。"))
-            }
         }
     }
 
