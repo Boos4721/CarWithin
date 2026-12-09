@@ -2,7 +2,7 @@
 
 ## iOS
 
-公开 iOS 版本 **1.1.0（构建 24）** 对应 `v1.1.0` 标签。应用版本与构建号来自 `App/Info.plist`。 [iOS 源码标签](https://github.com/xmz28/CarWithin/tree/v1.1.0) · [iOS 发布与源码附件](https://github.com/xmz28/CarWithin/releases/tag/v1.1.0)
+公开 iOS 版本 **1.1.1（构建 25）** 对应 `v1.1.1` 标签。应用版本与构建号来自 `App/Info.plist`。 [iOS 源码标签](https://github.com/xmz28/CarWithin/tree/v1.1.1) · [iOS 发布与源码附件](https://github.com/xmz28/CarWithin/releases/tag/v1.1.1)
 
 需要 Xcode，最低部署目标为 iOS/iPadOS 16.0。项目包含中英文界面资源、浏览器接收页、支持名单资源及完整第三方许可。请从同一版本的标签或源码附件构建，不混用其他版本的 Swift 文件和资源。
 

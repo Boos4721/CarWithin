@@ -67,6 +67,28 @@ final class InstrumentVideoCanvas {
         return cachedJPEG
     }
 
+    func boundedJPEG(_ image: CVPixelBuffer, in bounds: CGRect, refresh: Bool,
+                     byteLimit: Int, qualities: [CGFloat]) -> Data? {
+        if !refresh, let cachedJPEG, cachedBounds == bounds, cachedJPEG.count <= byteLimit {
+            return cachedJPEG
+        }
+        cachedJPEG = nil
+        cachedBounds = bounds
+        let context = ensureCompositor()
+        return autoreleasepool {
+            let canvas = fittedCanvas(image, in: bounds)
+            for quality in qualities {
+                if let data = context.jpegRepresentation(of: canvas, colorSpace: colorSpace,
+                    options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: quality]),
+                   !data.isEmpty, data.count <= byteLimit {
+                    cachedJPEG = data
+                    return data
+                }
+            }
+            return nil
+        }
+    }
+
     private enum CanvasError: LocalizedError {
         case allocation(CVReturn)
         var errorDescription: String? {

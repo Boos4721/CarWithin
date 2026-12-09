@@ -124,9 +124,12 @@ final class NativeReceiver {
 
     /// BMS updates are serialized with output startup; CoreGraphics images are
     /// immutable and reused by the instrument encoder until the next update.
+    private let declaredJPEG = DeclaredJPEGOutput()
+
     func setBMSOverlay(_ image: CGImage?, configuration: ANTBMSCardConfiguration) {
         queue.async { [weak self] in
             guard let self else { return }
+            self.declaredJPEG.setBMSOverlay(image, configuration: configuration)
             self.ninebot.setBMSOverlay(image, configuration: configuration)
             self.zeeho.setBMSOverlay(image, configuration: configuration)
             self.zeeho62.setBMSOverlay(image, configuration: configuration)
@@ -324,6 +327,14 @@ final class NativeReceiver {
                         DispatchQueue.main.async { requestNinebotNavigation?() }
                     },
                     onTransportRecovered: { [weak self] address in self?.watchVideoAfterReconnect(.ninebot, address: address, run: run) })
+            }
+            if let preset = configuration.declaredProtocolOutput, preset.engine == .declaredJPEGV1 {
+                self.declaredJPEG.start(local: configuration.address, preset: preset,
+                    state: { [weak self] message in
+                        self?.log(message)
+                        self?.onTailingState?(message)
+                    },
+                    keyframe: { [weak self] in self?.requestKeyFrame(reason: CWL("自定义仪表协议")) })
             }
             if let target = configuration.tailingSevenAddress {
                 self.tailingSeven.start(local: configuration.address, instrument: target, state: { [weak self] message in
@@ -662,6 +673,7 @@ final class NativeReceiver {
         eylink.stop()
         tailing.stop()
         tailingSeven.stop()
+        declaredJPEG.stop()
         zxmoto.stop()
         carLinkDirect.stop()
         carLink.stop()
@@ -859,6 +871,9 @@ final class NativeReceiver {
                         self.eylink.append(data, codec: codec, keyframe: keyframe)
                     }
                     if configuration.tailingAddress != nil { self.tailing.append(data, codec: codec) }
+                    if configuration.declaredProtocolOutput?.engine == .declaredJPEGV1 {
+                        self.declaredJPEG.append(data, codec: codec, keyframe: keyframe)
+                    }
                     if configuration.tailingSevenAddress != nil { self.tailingSeven.append(data, codec: codec) }
                     if configuration.zxmotoAddress != nil { self.zxmoto.append(data, codec: codec, keyframe: keyframe) }
                     if configuration.carLifeEnabled { self.carLife.append(data, codec: codec) }

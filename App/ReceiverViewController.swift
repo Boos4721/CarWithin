@@ -385,6 +385,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         case cfmoto800MTX = 61
         case voge250RR = 62
         case carLinkDirect = 201
+        case declaredProtocol = 202
         // Display order is independent of the persisted raw values above.
         static let menuOrder: [Self] = [.browser, .carLife, .carLinkDirect, .airPlay, .ninebot43, .ninebot, .ninebotSeven, .tailing, .tailingSeven, .zeeho, .zeehoAE5i, .zeehoSEPlus, .zeehoAE2, .zeehoAE4i, .zeehoAE6, .zeehoAE3, .cfmoto5, .cfmoto62, .cfmoto700MT, .cfmoto800MT, .cfmoto800MTX, .cfmoto675SRR, .shouqu, .shouqu5, .shouqu5JPEG, .shouqu62, .ns150la, .sundiroNS125LA, .ns150gx25, .wuyangNWG150, .zongshenRT150E, .ufr150vvl, .zxmoto820r, .zxmoto25, .zxmoto26, .benelli552X2024, .benelli552X2024Test2, .benelli552X2025, .benelli552X2026, .benelliTRK, .vogeDS800X, .zontes150D, .zontes368E, .zontes368G, .zontes703RR, .qjSRT550, .kove625X, .moriniXCape1200, .kove450Rally, .kove800X, .kove650, .qjSaisai450, .qjSaisai600RS, .cfmoto500SR, .vogeSR150C, .voge250RR, .kove800XEasyConn, .kove800XTravel24, .kove450R, .kove450RR, .kove450RRHighPerf, .kove450RRManIsland2, .kove800XHard]
         var menuIndex: Int { Self.menuOrder.firstIndex(of: self)! }
@@ -406,6 +407,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             case .ninebot: return CWL("九号 5 寸")
             case .ninebotSeven: return CWL("九号 7 寸")
             case .tailing: return CWL("台铃 4.3 寸")
+            case .declaredProtocol: return CWL("协议预设仪表")
             case .tailingSeven: return CWL("台铃 7 寸") + CWL("（实验）")
             case .zxmoto25: return CWL("张雪 500RR（25）") + CWL("（实验）")
             case .zxmoto26: return CWL("张雪 500RR（26）") + CWL("（实验）")
@@ -492,7 +494,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         }
         var cfmoto: Bool { self == .cfmoto5 || self == .cfmoto62 }
         var eylink: Bool { self == .zxmoto820r }
-        var isTailing: Bool { self == .tailing || self == .tailingSeven }
+        var isTailing: Bool { self == .tailing || self == .tailingSeven || self == .declaredProtocol }
         var usesInstrumentWiFi: Bool { motorcycleProfile != nil || cfmoto || eylink || isTailing || isZXMoto || zeehoProfile != nil || ninebotMode != nil }
     }
     private var airPlayStreamID: UUID?
@@ -522,7 +524,26 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             airPlayRoutePicker.accessibilityTraits.insert(.notEnabled)
         }
     }
+    private let vehiclePresetStore = VehiclePresetStore()
+    private let automaticVehiclePresetUpdate = UISwitch()
+    private var vehiclePresetUpdateTask: Task<Void, Never>?
+    private static let vehiclePresetAutoUpdateKey = "vehiclePresetAutomaticUpdate"
+    private static let vehiclePresetCheckDatesKey = "vehiclePresetCheckDates"
+    private var vehiclePresets: [VehiclePresetStore.Entry] = []
+    private var vehiclePresetPicker: UIDocumentPickerViewController?
+    private var importedVehicle: VehiclePreset? {
+        let index = headUnitOutput.selectedSegmentIndex - HeadUnitOutput.menuOrder.count
+        return vehiclePresets.indices.contains(index) ? vehiclePresets[index].preset : nil
+    }
+
     private var outputMode: HeadUnitOutput {
+        if let importedVehicle {
+            switch importedVehicle.engine {
+            case .ninebotFiveV1: return .ninebot
+            case .ninebotSevenV1: return .ninebotSeven
+            case .declaredJPEGV1: return .declaredProtocol
+            }
+        }
         let index = headUnitOutput.selectedSegmentIndex
         return HeadUnitOutput.menuOrder.indices.contains(index) ? HeadUnitOutput.menuOrder[index] : .browser
     }
@@ -751,6 +772,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         runPendingProjectionCommand()
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
             self?.checkForUpdates(manual: false)
+            self?.checkForVehiclePresetUpdates()
         }
         #if DEBUG
         if !launchedTransportTest, ProcessInfo.processInfo.arguments.contains("--test-same-device-transport") {
@@ -1365,6 +1387,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             name: AVAudioSession.routeChangeNotification, object: nil)
         updateTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             self?.checkForUpdates(manual: false)
+            self?.checkForVehiclePresetUpdates()
         }
     }
     deinit {
@@ -1439,6 +1462,12 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     }
 
     private func planDisplay(for screen: CarScreen?) -> DisplayPlan {
+        if let importedVehicle, importedVehicle.engine.usesDeclaredProtocol {
+            let canvas = importedVehicle.declaredSourceCanvas
+            let icon = ReceiverConfiguration.iconSizes[max(0, iconSizeControl.selectedSegmentIndex)].widthMM
+            // CarPlay requires at least 30 FPS; the instrument sender paces output separately.
+            return DisplayPlan(width: canvas.width, height: canvas.height, fps: 30, codec: .h264, iconWidthMM: icon)
+        }
         if let eylink = eylinkProfile {
             let icon = ReceiverConfiguration.iconSizes[max(0, iconSizeControl.selectedSegmentIndex)].widthMM
             return DisplayPlan(width: eylink.encodeWidth, height: eylink.encodeHeight,
@@ -1730,7 +1759,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         }
         ninebotCard.isHidden = !showsLocalOutput || outputMode.ninebotMode == nil
         refreshNinebotVehicleAutoWake()
-        if !running { updateNinebotStatus("等待启动 CarPlay · 仪表 IP：\(activeNinebotAddressField.text ?? "")") }
+        if !running { updateNinebotStatus("等待启动 CarPlay · 仪表 IP：\(importedVehicle?.address ?? activeNinebotAddressField.text ?? "")") }
         if outputMode == .voge250RR {
             motorcycleCardInstructions?.text = MotorcycleProfile.voge250RR.instructions
         } else {
@@ -1747,7 +1776,11 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             updateEylinkStatus("等待启动 CarPlay · 仪表 IP：\(eylinkAddressField.text?.isEmpty == false ? eylinkAddressField.text! : "192.168.43.1")")
         }
         tailingCard.isHidden = !showsLocalOutput || !outputMode.isTailing
-        if outputMode == .tailingSeven {
+        if outputMode == .declaredProtocol {
+            tailingCardTitle.text = importedVehicle?.displayName
+            tailingCardHelp?.text = CWL("加入仪表 Wi-Fi 后启动 CarPlay。")
+            if !running { updateTailingStatus(CWL("等待启动 CarPlay")) }
+        } else if outputMode == .tailingSeven {
             tailingCardTitle.text = outputMode.title
             tailingCardHelp?.text = CWL("iPhone 加入仪表 Wi-Fi，启动 CarPlay，再从仪表手动进入投屏页面。")
             if !running { updateTailingStatus(CWL("等待启动 CarPlay")) }
@@ -1836,7 +1869,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             config.eylinkProfile = profile
         }
         if let mode = outputMode.ninebotMode {
-            config.ninebotAddress = (activeNinebotAddressField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            config.ninebotAddress = importedVehicle?.address ?? (activeNinebotAddressField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             config.ninebotMode = mode
         }
         if outputMode.usesInstrumentWiFi {
@@ -1854,7 +1887,9 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                 model: UIDevice.current.model, systemVersion: UIDevice.current.systemVersion,
                 width: Int(screen.bounds.width * screen.scale), height: Int(screen.bounds.height * screen.scale), rotation: rotation)
         }
-        if outputMode == .tailingSeven {
+        if let importedVehicle, importedVehicle.engine.usesDeclaredProtocol {
+            config.declaredProtocolOutput = importedVehicle
+        } else if outputMode == .tailingSeven {
             let target = (tailingSevenAddressField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             config.tailingSevenAddress = target.isEmpty ? PxcConnection.gateway(for: config.address) ?? "192.168.10.1" : target
         }
@@ -2685,7 +2720,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         case _ where easyConn != nil: field = motorcycleAddressField
         default: field = outputMode.cfmoto ? cfmotoAddressField : activeZeehoAddressField
         }
-        let typed = field.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let typed = importedVehicle?.address ?? field.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let targets: [String]
         if isZeehoAutoStartOutput && usesAutomaticZeehoAddress {
             targets = TailingDiscovery.autoStartCandidates(localIP: local)
@@ -2866,6 +2901,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         runPendingProjectionCommand()
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
             self?.checkForUpdates(manual: false)
+            self?.checkForVehiclePresetUpdates()
         }
         pictureInPicture.returnedToForeground()
         receiver.setLocalVideoEnabled(true)
@@ -3148,6 +3184,9 @@ extension ReceiverViewController {
         pictureInPictureTiming.addTarget(self, action: #selector(pictureInPictureTimingChanged), for: .valueChanged)
         keepAliveSwitch.isOn = defaults.object(forKey: "backgroundKeepAlive") as? Bool ?? true
         keepAliveSwitch.addTarget(self, action: #selector(keepAliveChanged), for: .valueChanged)
+        automaticVehiclePresetUpdate.isOn = defaults.object(forKey: Self.vehiclePresetAutoUpdateKey) as? Bool ?? true
+        automaticVehiclePresetUpdate.addTarget(self, action: #selector(vehiclePresetUpdateSwitchChanged), for: .valueChanged)
+        reloadVehiclePresets()
         let savedOutput = defaults.object(forKey: "headUnitOutputV2") as? Int
         let previousOutput = defaults.object(forKey: "headUnitOutput") as? Int
         let legacyOutput: HeadUnitOutput = defaults.bool(forKey: "carLifeEnabled") ? .carLife : .browser
@@ -3155,6 +3194,10 @@ extension ReceiverViewController {
         let restoredOutput = savedOutput.flatMap(HeadUnitOutput.init(rawValue:)) ?? migratedOutput
         // Retired output IDs stay reserved so existing preferences cannot select a different vehicle.
         headUnitOutput.selectedSegmentIndex = HeadUnitOutput.menuOrder.firstIndex(of: restoredOutput) ?? HeadUnitOutput.browser.menuIndex
+        if let id = defaults.string(forKey: "importedVehiclePresetID"),
+           let index = vehiclePresets.firstIndex(where: { $0.id == id }) {
+            headUnitOutput.selectedSegmentIndex = HeadUnitOutput.menuOrder.count + index
+        }
         headUnitOutput.addTarget(self, action: #selector(headUnitOutputChanged), for: .valueChanged)
         for (field, key) in [(zeehoAddressField, "zeehoAddress"), (zeehoSEPlusAddressField, "zeehoSEPlusAddress"), (qjZeehoAddressField, "qjZeehoAddress")] {
             field.text = defaults.string(forKey: key) ?? "192.168.0.1"
@@ -3258,7 +3301,8 @@ extension ReceiverViewController {
     }
 
     @objc private func saveHeadUnitOutput() {
-        UserDefaults.standard.set(outputMode.rawValue, forKey: "headUnitOutputV2")
+        UserDefaults.standard.set(importedVehicle?.id, forKey: "importedVehiclePresetID")
+        UserDefaults.standard.set(importedVehicle == nil ? outputMode.rawValue : HeadUnitOutput.browser.rawValue, forKey: "headUnitOutputV2")
         UserDefaults.standard.set(carLinkHeadUnitAddressField.text ?? "", forKey: "carLinkHeadUnitAddress")
         UserDefaults.standard.set(carLifeAddressField.text ?? "", forKey: "carLifeAddress")
         UserDefaults.standard.set(zeehoAddressField.text ?? "", forKey: "zeehoAddress")
@@ -3715,6 +3759,7 @@ extension ReceiverViewController {
                     self.ninebotVehicle?.garage.selected?.name ?? CWL("未选车辆")
                 }) { [unowned self] in self.ninebotVehiclePage() })
             }
+            connection.append(.page(CWL("车型预设"), icon: ("shippingbox", .systemBlue)) { [unowned self] in self.vehiclePresetsPage() })
             connection.append(.page(CWL("输出设置"), icon: ("slider.horizontal.3", .systemGray)) { [unowned self] in self.headUnitPage() })
             if outputMode == .browser {
                 connection.append(.page(CWL("HTTPS 设置"), icon: ("lock.shield", .systemBlue)) { [unowned self] in self.httpsSettingsPage() })
@@ -4362,8 +4407,273 @@ extension ReceiverViewController {
         }
     }
 
+    private func reloadVehiclePresets() {
+        let selected = importedVehicle?.id
+        do {
+            vehiclePresets = try vehiclePresetStore.load()
+        } catch {
+            log("车型预设读取失败：\(error.localizedDescription)")
+        }
+        let builtInCount = HeadUnitOutput.menuOrder.count
+        headUnitOutput.replaceItems(HeadUnitOutput.menuOrder.map(\.title) + vehiclePresets.map(\.preset.displayName))
+        var groups: [ChoiceMenu.Group] = []
+        var packageIndexes: [String: Int] = [:]
+        for (index, entry) in vehiclePresets.enumerated() {
+            let menuIndex = builtInCount + index
+            if let title = entry.groupName {
+                let groupKey = (entry.source?.lowercased() ?? "") + "#" + entry.assetID
+                if let groupIndex = packageIndexes[groupKey] {
+                    let group = groups[groupIndex]
+                    groups[groupIndex] = .init(title: group.title, indices: group.indices + [menuIndex])
+                } else {
+                    packageIndexes[groupKey] = groups.count
+                    groups.append(.init(title: title, indices: [menuIndex]))
+                }
+            } else {
+                groups.append(.init(title: "", indices: [menuIndex]))
+            }
+        }
+        headUnitOutput.leadingGroups = groups
+        if let selected {
+            headUnitOutput.selectedSegmentIndex = vehiclePresets.firstIndex(where: { $0.id == selected })
+                .map { HeadUnitOutput.menuOrder.count + $0 } ?? HeadUnitOutput.browser.menuIndex
+        }
+    }
+
+    private func vehiclePresetsPage() -> SettingsPageController {
+        page(CWL("车型预设")) { [unowned self] in
+            guard !running, !waitingForNetwork else { return [SettingsSection(footer: editingLockedFooter, [])] }
+            var actions: [SettingsRow] = [
+                .control(CWL("自动更新车型预设"), automaticVehiclePresetUpdate),
+                .action(CWL("从文件导入"), icon: ("folder", .systemBlue)) { [weak self] in
+                    guard let self else { return }
+                    let type = UTType(exportedAs: "com.xmz28.carwithin.vehicle-preset", conformingTo: .json)
+                    let picker = UIDocumentPickerViewController(forOpeningContentTypes: [type], asCopy: true)
+                    picker.delegate = self
+                    self.vehiclePresetPicker = picker
+                    (self.settingsNavigation?.topViewController ?? self).present(picker, animated: true)
+                },
+                .action(CWL("输入 GitHub 链接"), icon: ("link", .systemBlue)) { [weak self] in
+                    self?.promptForVehiclePresetLink()
+                }
+            ]
+            #if !targetEnvironment(macCatalyst)
+            if DataScannerViewController.isSupported {
+                actions.append(.action(CWL("扫描预设二维码"), icon: ("qrcode.viewfinder", .systemBlue)) { [weak self] in
+                    self?.scanVehiclePresetLink()
+                })
+            }
+            #endif
+            let rows: [SettingsRow] = vehiclePresets.map { entry in
+                var row = SettingsRow.action(entry.preset.displayName) { [weak self] in
+                    self?.manageVehiclePreset(entry)
+                }
+                row.subtitle = {
+                    [entry.groupName, "v\(entry.preset.revision)", entry.source ?? CWL("本地文件")]
+                        .compactMap { $0 }.joined(separator: " · ")
+                }
+                row.onDelete = { [weak self] in self?.deleteVehiclePreset(entry.id) }
+                return row
+            }
+            return [SettingsSection(actions), SettingsSection(CWL("已导入车型"), rows)]
+        }
+    }
+
+    private func manageVehiclePreset(_ entry: VehiclePresetStore.Entry) {
+        let prompt = UIAlertController(title: entry.preset.displayName,
+                                       message: entry.source ?? CWL("本地文件"), preferredStyle: .alert)
+        if let source = entry.source {
+            prompt.addAction(UIAlertAction(title: CWL("检查预设更新"), style: .default) { [weak self] _ in
+                self?.downloadVehiclePreset(source, updating: entry)
+            })
+        }
+        prompt.addAction(UIAlertAction(title: CWL("取消"), style: .cancel))
+        (settingsNavigation?.topViewController ?? self).present(prompt, animated: true)
+    }
+
+    private func deleteVehiclePreset(_ id: String) {
+        guard !running, !waitingForNetwork else { return }
+        do {
+            try vehiclePresetStore.remove(id)
+            reloadVehiclePresets()
+            headUnitOutputChanged()
+        } catch { alert(CWL("删除失败"), error.localizedDescription) }
+    }
+
+    private func importVehiclePresetFile(_ url: URL) {
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        do {
+            guard url.pathExtension.lowercased() == "cwprofile" else { throw VehiclePreset.Failure.invalid }
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            let data = try handle.read(upToCount: VehiclePreset.maximumBytes + 1) ?? Data()
+            confirmVehiclePreset(try VehiclePresetPackage.decode(data), source: nil)
+        } catch { alert(CWL("无法导入"), error.localizedDescription) }
+    }
+
+    private func promptForVehiclePresetLink() {
+        let prompt = UIAlertController(title: CWL("输入 GitHub 链接"), message: nil, preferredStyle: .alert)
+        prompt.addTextField { $0.placeholder = "github.com/owner/repo"; $0.keyboardType = .URL; $0.autocapitalizationType = .none }
+        prompt.addAction(UIAlertAction(title: CWL("继续"), style: .default) { [weak self, weak prompt] _ in
+            if let link = prompt?.textFields?.first?.text { self?.downloadVehiclePreset(link) }
+        })
+        prompt.addAction(UIAlertAction(title: CWL("取消"), style: .cancel))
+        (settingsNavigation?.topViewController ?? self).present(prompt, animated: true)
+    }
+
+    #if !targetEnvironment(macCatalyst)
+    private func scanVehiclePresetLink() {
+        Task { @MainActor [weak self] in
+            let granted = await AVCaptureDevice.requestAccess(for: .video)
+            guard let self, !self.running, !self.waitingForNetwork else { return }
+            guard granted, DataScannerViewController.isAvailable else {
+                self.alert(CWL("相机不可用"), CWL("可以直接输入 GitHub 链接。"))
+                return
+            }
+            let scanner = InstrumentQRScannerViewController(onLink: { [weak self] in
+                self?.downloadVehiclePreset($0)
+            }, onUnavailable: { [weak self] in
+                self?.alert(CWL("相机不可用"), CWL("可以直接输入 GitHub 链接。"))
+            })
+            (self.settingsNavigation?.topViewController ?? self).present(UINavigationController(rootViewController: scanner), animated: true)
+        }
+    }
+    #endif
+
+    private func downloadVehiclePreset(_ link: String, updating entry: VehiclePresetStore.Entry? = nil) {
+        Task { @MainActor [weak self] in
+            do {
+                let candidates = try await VehiclePresetDownload.candidates(link, matching: entry?.assetID)
+                guard let self, !self.running, !self.waitingForNetwork else { return }
+                guard let first = candidates.first else {
+                    self.alert(CWL("无法下载预设"), CWL("该仓库的正式发布中没有可用的车型预设。"))
+                    return
+                }
+                if candidates.count == 1 {
+                    self.downloadVehiclePreset(first, updating: entry)
+                } else {
+                    let picker = UIAlertController(title: CWL("选择车型预设"), message: nil, preferredStyle: .alert)
+                    for candidate in candidates {
+                        picker.addAction(UIAlertAction(title: candidate.asset.name, style: .default) { [weak self] _ in
+                            self?.downloadVehiclePreset(candidate)
+                        })
+                    }
+                    picker.addAction(UIAlertAction(title: CWL("取消"), style: .cancel))
+                    (self.settingsNavigation?.topViewController ?? self).present(picker, animated: true)
+                }
+            } catch { self?.alert(CWL("无法下载预设"), error.localizedDescription) }
+        }
+    }
+
+    private func downloadVehiclePreset(_ candidate: VehiclePresetDownload.Candidate, updating entry: VehiclePresetStore.Entry? = nil) {
+        Task { @MainActor [weak self] in
+            do {
+                let package = try await VehiclePresetDownload.download(candidate)
+                guard let self, !self.running, !self.waitingForNetwork else { return }
+                if let entry {
+                    guard let next = package.profiles.first(where: { $0.id == entry.id }) else {
+                        throw VehiclePreset.Failure.incompatible
+                    }
+                    if next.revision <= entry.preset.revision {
+                        self.alert(CWL("车型预设"), CWL("当前预设已是最新版本。"))
+                        return
+                    }
+                }
+                self.confirmVehiclePreset(package, source: candidate.source, updating: entry.map { [$0.id] })
+            } catch { self?.alert(CWL("无法下载预设"), error.localizedDescription) }
+        }
+    }
+
+    private func confirmVehiclePreset(_ package: VehiclePresetPackage, source: String?, updating ids: Set<String>? = nil) {
+        guard !running, !waitingForNetwork else { return }
+        let profiles = package.profiles.filter { ids?.contains($0.id) ?? true }
+        let sources = Set(profiles.compactMap { source ?? $0.updateRepository })
+        let lines = profiles.map { preset in
+            let controlProtocol = preset.protocolRules?.udpControl == true ? "UDP" : "TCP"
+            let address = [preset.address, preset.controlPort.map { "\(controlProtocol) \($0)" }, preset.videoPort.map { "UDP \($0)" }]
+                .compactMap { $0 }.joined(separator: " · ")
+            return "\(preset.displayName) · v\(preset.revision)\n\(preset.engine.rawValue) · \(address)"
+        }
+        let details = lines + (sources.isEmpty ? [CWL("本地文件")] : sources.sorted())
+        let prompt = UIAlertController(title: package.title, message: details.joined(separator: "\n"), preferredStyle: .alert)
+        prompt.addAction(UIAlertAction(title: ids == nil ? CWL("导入") : CWL("更新"), style: .default) { [weak self] _ in
+            guard let self, !self.running, !self.waitingForNetwork else { return }
+            do {
+                try self.vehiclePresetStore.install(package, source: source, updating: ids)
+                self.reloadVehiclePresets()
+                self.headUnitOutputChanged()
+            } catch { self.alert(CWL("无法导入"), error.localizedDescription) }
+        })
+        prompt.addAction(UIAlertAction(title: CWL("取消"), style: .cancel))
+        (settingsNavigation?.topViewController ?? self).present(prompt, animated: true)
+    }
+
+    @objc private func vehiclePresetUpdateSwitchChanged() {
+        UserDefaults.standard.set(automaticVehiclePresetUpdate.isOn, forKey: Self.vehiclePresetAutoUpdateKey)
+        if automaticVehiclePresetUpdate.isOn {
+            checkForVehiclePresetUpdates()
+        } else {
+            vehiclePresetUpdateTask?.cancel()
+        }
+    }
+
+    private func checkForVehiclePresetUpdates() {
+        guard automaticVehiclePresetUpdate.isOn, !running, !waitingForNetwork,
+              UIApplication.shared.applicationState == .active, vehiclePresetUpdateTask == nil else { return }
+        let defaults = UserDefaults.standard
+        let dates = defaults.dictionary(forKey: Self.vehiclePresetCheckDatesKey) as? [String: Date] ?? [:]
+        let entries = vehiclePresets.filter { $0.source != nil }
+        guard !entries.isEmpty else { return }
+        vehiclePresetUpdateTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.vehiclePresetUpdateTask = nil }
+            var checked = dates
+            var changed = false
+            for entry in entries {
+                guard !Task.isCancelled, self.automaticVehiclePresetUpdate.isOn,
+                      !self.running, !self.waitingForNetwork,
+                      UIApplication.shared.applicationState == .active else { break }
+                guard let source = entry.source else { continue }
+                let key = source.lowercased() + "#" + entry.assetID
+                guard checked[key].map({ Date().timeIntervalSince($0) >= 86_400 }) ?? true else { continue }
+                do {
+                    let candidates = try await VehiclePresetDownload.candidates(source, matching: entry.assetID)
+                    if let candidate = candidates.first {
+                        let package = try await VehiclePresetDownload.download(candidate)
+                        guard !Task.isCancelled, self.automaticVehiclePresetUpdate.isOn,
+                              !self.running, !self.waitingForNetwork,
+                              UIApplication.shared.applicationState == .active else { break }
+                        let ids = Set(self.vehiclePresets.filter {
+                            $0.assetID == entry.assetID && $0.source?.lowercased() == source.lowercased()
+                        }.map(\.id))
+                        changed = try self.vehiclePresetStore.install(package, source: candidate.source, updating: ids, automatically: true) || changed
+                    }
+                    checked[key] = Date()
+                } catch {
+                    if !Task.isCancelled {
+                        checked[key] = Date().addingTimeInterval(-82_800)
+                        self.log("车型预设自动更新失败：\(error.localizedDescription)")
+                    }
+                }
+            }
+            defaults.set(checked, forKey: Self.vehiclePresetCheckDatesKey)
+            if changed {
+                self.reloadVehiclePresets()
+                if !self.running && !self.waitingForNetwork { self.headUnitOutputChanged() }
+            }
+        }
+    }
+
     private func headUnitConnectionSections() -> [SettingsSection] {
+        if let importedVehicle {
+            return [SettingsSection(importedVehicle.displayName, [
+                .info(CWL("仪表 IP 地址"), importedVehicle.address),
+                .note(importedVehicle.engine.usesDeclaredProtocol ? tailingStatus : ninebotStatus)
+            ])]
+        }
         switch outputMode {
+        case .declaredProtocol: return []
         case .browser: return browserOutputSections()
         case .carLife: return carLifeOutputSections()
         case .carLinkDirect: return carLinkDirectSections()
@@ -4525,6 +4835,7 @@ extension ReceiverViewController {
         if configuration.cfmotoProfile != nil { updateCfmotoStatus("正在推流到春风仪表…") }
         if configuration.ninebotAddress != nil { updateNinebotStatus(CWL("正在连接九号仪表…")) }
         if configuration.tailingAddress != nil || configuration.tailingSevenAddress != nil { updateTailingStatus(CWL("正在连接台铃仪表…")) }
+        if configuration.declaredProtocolOutput != nil { updateTailingStatus(CWL("正在连接仪表…")) }
         if configuration.zxmotoAddress != nil { updateZxMotoStatus(CWL("正在连接 ZxMoto 仪表…")) }
         if configuration.carLinkHeadUnitAddress != nil { updateCarLinkStatus(CWL("正在连接 CarLink 车机…")) }
         if configuration.carLifeEnabled {
@@ -4977,6 +5288,17 @@ extension ReceiverViewController {
 
 extension ReceiverViewController: UIDocumentPickerDelegate {
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        if controller === vehiclePresetPicker {
+            vehiclePresetPicker = nil
+            guard let url = urls.first else { return }
+            let presentImport: () -> Void = { [weak self] in self?.importVehiclePresetFile(url) }
+            if controller.presentingViewController != nil {
+                controller.dismiss(animated: true, completion: presentImport)
+            } else {
+                DispatchQueue.main.async(execute: presentImport)
+            }
+            return
+        }
         guard let url = urls.first, !running else { return }
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
@@ -5051,12 +5373,27 @@ extension ReceiverViewController: PHPickerViewControllerDelegate {
 private final class InstrumentQRScannerViewController: UIViewController, DataScannerViewControllerDelegate {
     private let scanner = DataScannerViewController(recognizedDataTypes: [.barcode(symbologies: [.qr])],
                                                     isGuidanceEnabled: true)
-    private let onRead: (EasyConnInstrumentQR) -> Void
+    private let handler: (String) -> (() -> Void)?
+    private let scannerTitle: String
     private let onUnavailable: () -> Void
     private var finished = false
 
     init(onRead: @escaping (EasyConnInstrumentQR) -> Void, onUnavailable: @escaping () -> Void) {
-        self.onRead = onRead
+        self.handler = { text in
+            guard let qr = EasyConnInstrumentQR(text: text) else { return nil }
+            return { onRead(qr) }
+        }
+        self.scannerTitle = CWL("扫码仪表二维码（实验）")
+        self.onUnavailable = onUnavailable
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    init(onLink: @escaping (String) -> Void, onUnavailable: @escaping () -> Void) {
+        self.handler = { text in
+            guard URL(string: text)?.host?.lowercased() == "github.com" || text.lowercased().hasPrefix("github.com/") else { return nil }
+            return { onLink(text) }
+        }
+        self.scannerTitle = CWL("扫描预设二维码")
         self.onUnavailable = onUnavailable
         super.init(nibName: nil, bundle: nil)
     }
@@ -5065,7 +5402,7 @@ private final class InstrumentQRScannerViewController: UIViewController, DataSca
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = CWL("扫码仪表二维码（实验）")
+        title = scannerTitle
         navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .cancel, target: self, action: #selector(cancel))
         scanner.delegate = self
         addChild(scanner)
@@ -5095,9 +5432,8 @@ private final class InstrumentQRScannerViewController: UIViewController, DataSca
     func dataScanner(_ dataScanner: DataScannerViewController, didAdd addedItems: [RecognizedItem], allItems: [RecognizedItem]) {
         for item in addedItems {
             guard case .barcode(let barcode) = item, let text = barcode.payloadStringValue,
-                  let qr = EasyConnInstrumentQR(text: text) else { continue }
-            let onRead = onRead
-            finish { onRead(qr) }
+                  let action = handler(text) else { continue }
+            finish(action)
             return
         }
     }

@@ -53,6 +53,7 @@ struct ReceiverConfiguration {
     /// 留空时自动取手机 IP 网段的 .1（如 192.168.21.1 / 192.168.43.1）。
     var eylinkAddress: String?
     var eylinkProfile: EylinkProfile?
+    var declaredProtocolOutput: VehiclePreset?
     var ninebotAddress: String?
     var ninebotMode: NinebotOutput.Mode = .fiveInch
     var ninebotRepeatIdleMap = false
@@ -256,6 +257,9 @@ struct ReceiverConfiguration {
                   zxmotoPort > 0 else {
                 throw ConfigurationError(CWL("请输入 ZxMoto 仪表真实的 IPv4 地址和端口。"))
             }
+        }
+        if let declaredProtocolOutput, declaredProtocolOutput.address == address {
+            throw ConfigurationError(CWL("仪表地址不能与本机地址相同。"))
         }
         if let carLinkHeadUnitAddress, !Self.validCarLinkAddress(carLinkHeadUnitAddress) || carLinkHeadUnitAddress == address {
             throw ConfigurationError(CWL("请输入 CarLink 车机的 IPv4 地址。"))

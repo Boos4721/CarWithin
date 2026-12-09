@@ -2,7 +2,7 @@
 
 **English** · [简体中文](README.md)
 
-[![Platform: iOS 16.0+](https://img.shields.io/badge/iOS-16.0%2B-blue)](#download-and-install) [![Status: released](https://img.shields.io/badge/status-released-brightgreen)](#quick-start) [![Release](https://img.shields.io/github/v/release/xmz28/CarWithin?label=release)](https://github.com/xmz28/CarWithin/releases/tag/v1.1.0)
+[![Platform: iOS 16.0+](https://img.shields.io/badge/iOS-16.0%2B-blue)](#download-and-install) [![Status: released](https://img.shields.io/badge/status-released-brightgreen)](#quick-start) [![Release](https://img.shields.io/github/v/release/xmz28/CarWithin?label=release)](https://github.com/xmz28/CarWithin/releases/tag/v1.1.1)
 
 CarWithin runs CarPlay on the same iPhone that generates its interface. Use CarPlay directly on your iPhone for navigation and music, or send the display to a head unit, tablet, computer, or another phone on the local network. A receiving browser can send touch input back to CarPlay.
 
@@ -14,26 +14,32 @@ CarWithin runs CarPlay on the same iPhone that generates its interface. Use CarP
 
 ### iPhone / iPad
 
-[Download iOS 1.1.0 (build 24)](https://github.com/xmz28/CarWithin/releases/tag/v1.1.0)
+[Download iOS 1.1.1 (build 25)](https://github.com/xmz28/CarWithin/releases/tag/v1.1.1)
 
-- Under Assets, download `CarWithin-1.1.0-unsigned.ipa`, then sign and install it with your usual sideloading tool. To update an existing installation, reuse the same bundle ID and a compatible signing configuration.
+- Under Assets, download `CarWithin-1.1.1-unsigned.ipa`, then sign and install it with your usual sideloading tool. To update an existing installation, reuse the same bundle ID and a compatible signing configuration.
 - Requires iOS/iPadOS 16.0 or later on arm64. On-device CarPlay, audio, and background behavior are not fully tested on iOS 16.x. CarWithin uses private iOS interfaces, so compatibility may need to be rechecked after an OS update.
 
 ### Android
 
-[Download Android 1.0.11 APK](https://github.com/xmz28/CarWithin/releases/download/android-v1.0.11/CarWithin-Android-1.0.11.apk) · [Release notes](https://github.com/xmz28/CarWithin/releases/tag/android-v1.0.11) · [Matching source](https://github.com/xmz28/CarWithin/releases/download/android-v1.0.11/CarWithin-Android-1.0.11-source.zip) · [Setup and dashboard compatibility](android/README.en.md)
+[Download Android 1.1.0 APK](https://github.com/xmz28/CarWithin/releases/download/android-v1.1.0/CarWithin-Android-1.1.0.apk) · [Release notes](https://github.com/xmz28/CarWithin/releases/tag/android-v1.1.0) · [Matching source](https://github.com/xmz28/CarWithin/releases/download/android-v1.1.0/CarWithin-Android-1.1.0-source.zip) · [Setup and dashboard compatibility](android/README.en.md)
 
 - Requires Android 8.0 or later. Running CarLife on the same phone requires a compatible CarLife component.
 - If you already have the public build installed, go to Settings → About → Check for updates.
+
+## 1.1.1 Updates
+
+- **Importable vehicle presets:** Import `.cwprofile` packages from files, GitHub links, or QR codes under Settings → Vehicle Presets, with single or grouped menus, swipe-to-delete, and automatic GitHub Release update checks.
+- **Declarative protocol engine:** Describe bounded TCP/UDP control handshakes, heartbeats, length-framed replies, UDP video packetization (H.264 or JPEG), and an independent CarPlay source canvas. See the [vehicle preset specification](docs/vehicle-presets.md).
+- Verified on-vehicle video output with a declarative preset on a Ninebot 5-inch dashboard. Reconnection, extended sessions, and other models and display sizes still need testing.
+
+<details>
+<summary>Previous releases</summary>
 
 ## 1.1.0 Updates
 
 - Start or stop CarPlay directly from Shortcuts. Fixed the overlay left behind when closing Picture in Picture.
 - Added experimental CFMOTO 800MT-X, Voge 250RR, and direct CarLink output. Expanded dashboard auto-start.
 - Improved CarPlay startup and ANT reconnection, and reduced the download size.
-
-<details>
-<summary>Previous releases</summary>
 
 ## What’s new in iOS 1.0.11
 
@@ -168,6 +174,7 @@ Fixed display sizes support common landscape and portrait aspect ratios.
 - **ZEEHO and CFMOTO:** ZEEHO AE4 MAX2+ 6.2-inch, AE4i Pro+, AE5i Pro, AE6 Pro, AE2 Pro, and SE+, plus CFMOTO 5- and 6.2-inch dashboards.
 - **Motorcycles:** KOVE 625X, 800X Hard, and 450RR Isle of Man II (H.264), ZXMOTO 820R, Honda NS150LA/NS125LA/NS150GX, and Cyclone RT150E.
 - **Experimental:** Wuyang Honda NWG150, Haojue UFR150 VVL, Shouqu 4.3-, 5-, and 6.2-inch displays, and others. See Settings → Current Output for all presets.
+- **External vehicle presets:** Import third-party `.cwprofile` packages under Settings → Vehicle Presets. Imported profiles appear at the top of Current Output. Developers can follow the [vehicle preset specification](docs/vehicle-presets.md) and [`Examples/VehiclePresets`](Examples/VehiclePresets).
 
 <details>
 <summary>Connection steps and vehicle test notes</summary>

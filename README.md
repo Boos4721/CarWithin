@@ -2,7 +2,7 @@
 
 [English](README.en.md) · **简体中文**
 
-[![Platform: iOS 16.0+](https://img.shields.io/badge/iOS-16.0%2B-blue)](#下载与安装) [![Status: released](https://img.shields.io/badge/status-released-brightgreen)](#快速开始) [![Release](https://img.shields.io/github/v/release/xmz28/CarWithin?label=release)](https://github.com/xmz28/CarWithin/releases/tag/v1.1.0)
+[![Platform: iOS 16.0+](https://img.shields.io/badge/iOS-16.0%2B-blue)](#下载与安装) [![Status: released](https://img.shields.io/badge/status-released-brightgreen)](#快速开始) [![Release](https://img.shields.io/github/v/release/xmz28/CarWithin?label=release)](https://github.com/xmz28/CarWithin/releases/tag/v1.1.1)
 
 CarWithin 在同一台 iPhone 上启动、显示和触控本机 CarPlay。你可以直接在 iPhone 上用导航、音乐等 CarPlay 应用，也可以把画面送到同一局域网的车机浏览器、平板、电脑或另一台手机。浏览器接收支持触控回传。
 
@@ -14,26 +14,32 @@ CarWithin 在同一台 iPhone 上启动、显示和触控本机 CarPlay。你可
 
 ### iPhone / iPad
 
-[下载 iOS 1.1.0（构建 24）](https://github.com/xmz28/CarWithin/releases/tag/v1.1.0)
+[下载 iOS 1.1.1（构建 25）](https://github.com/xmz28/CarWithin/releases/tag/v1.1.1)
 
-- 在发布页的 Assets 下载 `CarWithin-1.1.0-unsigned.ipa`，用你原来的侧载工具签名并安装。覆盖更新时，请沿用原来的 Bundle ID 和兼容的签名配置。
+- 在发布页的 Assets 下载 `CarWithin-1.1.1-unsigned.ipa`，用你原来的侧载工具签名并安装。覆盖更新时，请沿用原来的 Bundle ID 和兼容的签名配置。
 - 最低安装要求为 iOS/iPadOS 16.0（arm64）。iOS 16.x 上的本机 CarPlay、声音和后台行为尚未全面实测。CarWithin 使用 iOS 私有接口，系统更新后可能需要重新验证兼容性。
 
 ### Android
 
-[下载 Android 1.0.11 APK](https://github.com/xmz28/CarWithin/releases/download/android-v1.0.11/CarWithin-Android-1.0.11.apk) · [发布说明](https://github.com/xmz28/CarWithin/releases/tag/android-v1.0.11) · [对应源码](https://github.com/xmz28/CarWithin/releases/download/android-v1.0.11/CarWithin-Android-1.0.11-source.zip) · [安装与仪表兼容说明](android/README.md)
+[下载 Android 1.1.0 APK](https://github.com/xmz28/CarWithin/releases/download/android-v1.1.0/CarWithin-Android-1.1.0.apk) · [发布说明](https://github.com/xmz28/CarWithin/releases/tag/android-v1.1.0) · [对应源码](https://github.com/xmz28/CarWithin/releases/download/android-v1.1.0/CarWithin-Android-1.1.0-source.zip) · [安装与仪表兼容说明](android/README.md)
 
 - 最低支持 Android 8.0。同机 CarLife 需要兼容的车联组件。
 - 已安装公开版的用户可在「设置 → 关于 → 检查更新」升级。
+
+## 1.1.1 更新
+
+- **车型预设导入与更新**：可在「设置 → 车型预设」从本地 `.cwprofile` 文件、GitHub 链接或二维码添加车型，支持单档与分组菜单、左滑删除及 GitHub Release 自动检查更新。
+- **声明式协议预设**：扩展可导入协议引擎，支持声明 TCP／UDP 控制握手、心跳、长度帧应答、UDP 视频分片（H.264／JPEG）及独立的 CarPlay 源画布。详见[车型预设包规范](docs/vehicle-presets.md)。
+- 已在九号 5 寸仪表上验证声明式协议预设实车出画；长时间运行、断线回连及其他车型与尺寸仍待测试。
+
+<details>
+<summary>历史版本更新</summary>
 
 ## 1.1.0 更新
 
 - 快捷指令可直接启动或停止 CarPlay，修复关闭画中画后的残影。
 - 新增春风 800MT-X、无极 250RR 和 CarLink 直连实验档，扩展仪表自动启动。
 - 改善 CarPlay 启动和 ANT 重连，并缩小安装包。
-
-<details>
-<summary>历史版本更新</summary>
 
 ## 1.0.11 更新
 
@@ -168,6 +174,7 @@ CarPlay 运行中部分连接设置会锁定，停止后再修改。CarPlay 外�
 - **极核与春风**：极核 AE4 MAX2+ 6.2 寸、AE4i Pro+、AE5i Pro、AE6 Pro、AE2 Pro、SE+，以及春风 5／6.2 寸。
 - **摩托车**：凯越 625X、800X 硬汉、450RR 曼岛Ⅱ H.264 档，张雪 820R，本田 NS150LA／NS125LA／NS150GX，赛科龙 RT150E。
 - **实验档**：五羊本田 NWG150、豪爵 UFR150 VVL、首驱 4.3／5／6.2 寸等。完整档位见 App「设置 → 当前输出」。
+- **外部车型预设**：可在「设置 → 车型预设」导入第三方 `.cwprofile` 预设包，选中的导入车型会排在「当前输出」顶部。开发者制作与发布预设包请参考[车型预设包规范](docs/vehicle-presets.md)及 [`Examples/VehiclePresets`](Examples/VehiclePresets)。
 
 <details>
 <summary>展开车型连接步骤与实测说明</summary>
