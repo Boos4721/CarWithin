@@ -277,6 +277,10 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private let ninebotQuickRePairButton = UIButton(type: .system)
     private let ninebotVehicleStatus = UILabel()
     private var ninebotVehicleObservation: AnyCancellable?
+    private var ninebotPlayPauseStartedAt: TimeInterval?
+    private var ninebotPlayPauseLastEventAt: TimeInterval?
+    private var ninebotPlayPauseRepeatCount = 0
+    private var pendingNinebotPlayPause: DispatchWorkItem?
     private var requestedVehicleProjection = false
     private var activeNinebotAddressField: UITextField { outputMode == .ninebot43 ? ninebot43AddressField : ninebotAddressField }
     private var offersNinebotVehicleAutoWake: Bool {
@@ -2511,6 +2515,9 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         let ninebotVehicle = NinebotVehicleConnection(profileSuffix: ninebotVehicleProfileSuffix)
         self.ninebotVehicle = ninebotVehicle
         ninebotVehicle.onLog = { [weak self] in self?.log($0) }
+        ninebotVehicle.onHandlebarControl = { [weak self] key in
+            DispatchQueue.main.async { self?.handleNinebotHandlebarKey(key) }
+        }
         ninebotVehicle.onNavigationConfirmed = { [weak self, weak ninebotVehicle] in
             guard let self, let ninebotVehicle, self.ninebotVehicle === ninebotVehicle,
                   self.running, self.retriesNinebotNavigation else { return }
@@ -2595,6 +2602,49 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         }
     }
 
+    private func handleNinebotHandlebarKey(_ key: NinebotMediaKey) {
+        guard running, outputMode.ninebotMode != nil else { return }
+        if key == .playPause {
+            let now = ProcessInfo.processInfo.systemUptime
+            if ninebotPlayPauseStartedAt == nil {
+                ninebotPlayPauseStartedAt = now
+                ninebotPlayPauseRepeatCount = 0
+            } else {
+                ninebotPlayPauseRepeatCount += 1
+            }
+            ninebotPlayPauseLastEventAt = now
+            pendingNinebotPlayPause?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, self.ninebotPlayPauseLastEventAt == now else { return }
+                self.finishNinebotPlayPause()
+            }
+            pendingNinebotPlayPause = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
+            return
+        }
+        if ninebotPlayPauseStartedAt != nil { finishNinebotPlayPause() }
+        switch key {
+        case .previous, .volumeUp: receiver.press(.knobPrevious)
+        case .next, .volumeDown: receiver.press(.knobNext)
+        case .playPause: break
+        }
+    }
+
+    private func finishNinebotPlayPause() {
+        let repeats = ninebotPlayPauseRepeatCount
+        let started = ninebotPlayPauseStartedAt
+        let ended = ninebotPlayPauseLastEventAt
+        pendingNinebotPlayPause?.cancel()
+        pendingNinebotPlayPause = nil
+        ninebotPlayPauseStartedAt = nil
+        ninebotPlayPauseLastEventAt = nil
+        ninebotPlayPauseRepeatCount = 0
+        let held = started.flatMap { start in ended.map { $0 - start >= 0.55 } } ?? false
+        if held && repeats >= 2 { receiver.press(.siri) }
+        else if repeats >= 1 { receiver.press(.home) }
+        else { receiver.press(.select) }
+    }
+
     private func watchStartupAddress(_ initialAddress: String) {
         networkStartupTask?.cancel()
         networkStartupTask = Task { [weak self] in
@@ -2625,6 +2675,11 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private func stop(keepVehicleNavigation: Bool = false, preservingBackgroundAudio: Bool = false,
                       preservingProjectionActivity: Bool = false, allowInstrumentAutoRestart: Bool = false) {
         if !preservingProjectionActivity { endProjectionActivity() }
+        pendingNinebotPlayPause?.cancel()
+        pendingNinebotPlayPause = nil
+        ninebotPlayPauseStartedAt = nil
+        ninebotPlayPauseLastEventAt = nil
+        ninebotPlayPauseRepeatCount = 0
         handlebarBluetooth.stop()
         if !keepVehicleNavigation { stopVehicleProjection() }
         instrumentAutoStartGeneration = UUID()
@@ -3130,12 +3185,13 @@ extension ReceiverViewController {
         ]
         headUnitOutput.groups = brands.map { ChoiceMenu.Group(title: $0.0, indices: $0.1.map(\.menuIndex)) }
 
-        let automaticStartEnabled = UserDefaults.standard.bool(forKey: "experimentalInstrumentAutoStart")
+        let defaults = UserDefaults.standard
+        let automaticStartEnabled = defaults.object(forKey: "experimentalInstrumentAutoStart") as? Bool
+            ?? (outputMode.ninebotMode != nil)
         for control in [instrumentAutoStartSwitch, connectionAutoStartSwitch] {
             control.isOn = automaticStartEnabled
             control.addTarget(self, action: #selector(instrumentAutoStartChanged(_:)), for: .valueChanged)
         }
-        let defaults = UserDefaults.standard
         if !defaults.bool(forKey: "didApplyLeftHandDefaultV2") {
             defaults.set(false, forKey: "rightHandDrive"); defaults.set(true, forKey: "didApplyLeftHandDefaultV2")
         }
