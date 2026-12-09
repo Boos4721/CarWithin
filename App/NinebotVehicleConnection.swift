@@ -35,6 +35,7 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
     @Published private(set) var staleKeyVehicleName: String?
 
     var onLog: ((String) -> Void)?
+    var onHandlebarControl: ((NinebotMediaKey) -> Void)?
     var onNavigationConfirmed: (() -> Void)?
 
     var canBeginPairing: Bool {
@@ -484,6 +485,17 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
             return
         }
         guard frame.src == 0x04 else { return }
+        if VehicleNavigationPolicy.permitsIncomingMediaKey(frame, authenticated: authenticated,
+                                                            wantsNavigation: purpose == .projection && wantsSession) {
+            let control = NinebotMediaKey(rawValue: frame.payload[0])
+            do { try send(command: 0x90, destination: 0x04, index: 0, payload: Data([0, 0])) }
+            catch { logBLE("按键 ACK 发送失败：\(error.localizedDescription)") }
+            if let control {
+                logBLE("收到车把按键：\(control)")
+                onHandlebarControl?(control)
+            }
+            return
+        }
         do {
             switch (phase, frame.command) {
             case (.preparing, 0x5b):
