@@ -8,6 +8,10 @@ final class ANTBMSController: NSObject {
     var onLog: ((String) -> Void)?
     var liveActivityRows: (() -> [SettingsRow])?
     var onLiveReading: ((ANTBMSReading?) -> Void)?
+    var freshSample: ANTBMSSample? {
+        guard let sample = bmsClient.sample, sample.isFresh(at: ProcessInfo.processInfo.systemUptime) else { return nil }
+        return sample
+    }
     var isReadingEnabled: Bool { bmsEnabledSwitch.isOn && bmsClient.freshReading != nil }
     var aspectRatio: CGFloat = 848 / 480 { didSet { if aspectRatio != oldValue { refreshBMS() } } }
     private var receiving = false

@@ -1208,6 +1208,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         antBMS.onLiveReading = { [weak self] reading in
             guard let self else { return }
             self.latestProjectionReading = reading
+            self.receiver.setBMSTelemetry(self.antBMS.freshSample)
             self.refreshProjectionActivity()
         }
         antBMS.onLog = { [weak self] in self?.log($0) }

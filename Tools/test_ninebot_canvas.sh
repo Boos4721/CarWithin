@@ -8,6 +8,7 @@ trap 'rm -rf "$canvas_test_dir"' EXIT
     "$project_root/Sources/TDSCarKitCore/BMSFamily.swift" \
     "$project_root/Sources/TDSCarKitCore/ANTBMSProtocol.swift" \
     "$project_root/Sources/TDSCarKitCore/ANTBMSCardConfiguration.swift" \
+    "$project_root/App/SoftwarePixelBufferScaler.swift" \
     "$project_root/App/InstrumentVideoCanvas.swift" "$project_root/Tools/NinebotCanvasSmoke.swift" \
     "$project_root/Sources/TDSCarKitCore/Binary.swift" \
     "$project_root/Sources/TDSCarKitCore/VideoCodec.swift" \

@@ -47,11 +47,18 @@ final class NinebotOutput {
 
     private var bmsImage: CGImage?
     private var bmsConfiguration = ANTBMSCardConfiguration()
+    private var bmsTelemetry = NinebotBMSTelemetry(reading: nil)
 
     func setBMSOverlay(_ image: CGImage?, configuration: ANTBMSCardConfiguration) {
         bmsImage = image; bmsConfiguration = configuration
         let current = session
         queue.async { current?.setBMSOverlay(image, configuration: configuration) }
+    }
+
+    func setBMSTelemetry(_ telemetry: NinebotBMSTelemetry) {
+        bmsTelemetry = telemetry
+        let current = session
+        queue.async { current?.setBMSTelemetry(telemetry) }
     }
 
     deinit { stop() }
@@ -65,9 +72,10 @@ final class NinebotOutput {
                            waitsForNavigationAfterLoss: waitsForNavigationAfterLoss, requestNavigation: requestNavigation,
                            onTransportRecovered: onTransportRecovered)
         session = next
-        let overlay = bmsImage, configuration = bmsConfiguration
+        let overlay = bmsImage, configuration = bmsConfiguration, telemetry = bmsTelemetry
         queue.async {
             next.setBMSOverlay(overlay, configuration: configuration)
+            next.setBMSTelemetry(telemetry)
             next.start(localAddress)
         }
     }
@@ -139,6 +147,7 @@ final class NinebotOutput {
         private var waitingForIDR = true
         private var latest: CVPixelBuffer?
         private let canvas = InstrumentVideoCanvas()
+        private var bmsTelemetry = NinebotBMSTelemetry(reading: nil)
         private var fresh = false
         private var origin = ProcessInfo.processInfo.systemUptime
         private var lastFrame = -Double.infinity
@@ -157,6 +166,12 @@ final class NinebotOutput {
             canvas.setBMSOverlay(image, configuration: configuration)
             fresh = true
             scheduleFreshJPEG()
+        }
+
+        func setBMSTelemetry(_ telemetry: NinebotBMSTelemetry) {
+            guard mode == .fiveInch else { return }
+            bmsTelemetry = telemetry
+            fresh = true
         }
 
         init(queue: DispatchQueue, mode: Mode, targetAddress: String,
@@ -649,7 +664,8 @@ final class NinebotOutput {
         private func fittedImage(_ image: CVPixelBuffer) throws -> CVPixelBuffer {
             let width = sevenInch ? NinebotOutput.sevenInchFormat.width : NinebotOutput.width
             let height = sevenInch ? NinebotOutput.sevenInchFormat.height : NinebotOutput.height
-            return try canvas.fittedImage(image, width: width, height: height)
+            return try canvas.fittedImage(image, width: width, height: height,
+                telemetrySignal: mode == .fiveInch ? bmsTelemetry : nil)
         }
 
         private func logCodecFailure(_ stage: String, _ error: Error) {
@@ -699,6 +715,7 @@ final class NinebotOutput {
             encoder?.invalidate()
             encoder = nil
             latest = nil
+            bmsTelemetry = NinebotBMSTelemetry(reading: nil)
             canvas.setBMSOverlay(nil, configuration: ANTBMSCardConfiguration())
             canvas.reset()
         }

@@ -12,6 +12,7 @@ struct NinebotCanvasSmoke {
     static func main() throws {
         let source = try buffer(width: 960, height: 544)
         let renderer = InstrumentVideoCanvas()
+        try testANTTelemetry(renderer)
         let red = try overlay(CIColor(red: 1, green: 0, blue: 0))
         let green = try overlay(CIColor(red: 0, green: 1, blue: 0))
         var config = ANTBMSCardConfiguration()
@@ -131,6 +132,84 @@ struct NinebotCanvasSmoke {
         context.render(CIImage(color: CIColor(red: 0, green: 0, blue: 1)).cropped(to: area),
             to: image, bounds: area, colorSpace: CGColorSpaceCreateDeviceRGB())
         return image
+    }
+
+    static func testANTTelemetry(_ renderer: InstrumentVideoCanvas) throws {
+        let reading = ANTBMSReading(voltage: 52.34, current: -12.3, power: -642,
+            stateOfCharge: 78, stateOfHealth: 96, stateCode: 1, capacityAh: 40,
+            remainingAh: 31.2, cells: [], temperatures: [], mosTemperature: nil,
+            protectionBits: 0, warningBits: 0)
+        let telemetry = NinebotBMSTelemetry(reading: reading, sampledAt: 100)
+        let packet = telemetry.packet(at: 104.9)
+        precondition(telemetry.isValid && packet.count == 11)
+        precondition(packet[0] == 0xb2 && packet[1] == 0x11)
+        precondition(packet[2] == 0x72 && packet[3] == 0x14)
+        precondition(packet[4] == 0x85 && packet[5] == 0xff)
+        precondition(packet[6] == 0x7e && packet[7] == 0xfd && packet[8] == 0xff && packet[9] == 0xff)
+        precondition(NinebotBMSTelemetry.crc8(packet.dropLast()) == packet.last)
+        precondition(telemetry.packet(at: 105.01)[1] == 0x10, "Stale ANT samples must be marked invalid")
+        precondition(telemetry.packet(at: 99)[1] == 0x10, "Future-dated samples must be marked invalid")
+
+        var otherFamily = reading
+        otherFamily.family = .jbd
+        let rejected = NinebotBMSTelemetry(reading: otherFamily, sampledAt: 100)
+        precondition(!rejected.isValid && rejected.packet(at: 101)[1] == 0x10)
+        precondition(NinebotBMSTelemetry(reading: nil, sampledAt: 0).packet(at: 101)[1] == 0x10)
+
+        renderer.setBMSOverlay(nil, configuration: ANTBMSCardConfiguration())
+        let source = try buffer(width: 848, height: 480)
+        let recentTelemetry = NinebotBMSTelemetry(reading: reading)
+        let marked = try renderer.fittedImage(source, width: 848, height: 480, telemetrySignal: recentTelemetry)
+        let expectedPacket = recentTelemetry.packet
+        try expectGray(marked, x: 64 + 8, y: 448 + 8, minimum: 170)
+        try expectGray(marked, x: 64 + 16 + 8, y: 448 + 8, maximum: 80)
+        let decoded = try h264RoundTrip(marked, width: 848, height: 480)
+        try expectGray(decoded, x: 64 + 8, y: 448 + 8, minimum: 130)
+        try expectGray(decoded, x: 64 + 16 + 8, y: 448 + 8, maximum: 100)
+        let decodedPacket = try telemetryPacket(in: decoded)
+        precondition(decodedPacket == expectedPacket, "H.264 altered the ANT frame marker")
+        let expired = try renderer.fittedImage(source, width: 848, height: 480, telemetrySignal: telemetry)
+        let expiredPacket = try telemetryPacket(in: expired)
+        precondition(expiredPacket[1] == 0x10, "Expired samples must stay invalid in the actual frame")
+        print("PASS: ANT voltage/current/power, signed values, source-age checks, invalid family and hidden H.264 telemetry cells")
+    }
+
+    static func expectGray(_ buffer: CVPixelBuffer, x: Int, y: Int, minimum: UInt8? = nil, maximum: UInt8? = nil) throws {
+        precondition(CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess)
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(buffer) else { throw NSError(domain: "NinebotCanvasSmoke", code: 2) }
+        let offset = y * CVPixelBufferGetBytesPerRow(buffer) + x * 4
+        let pixel = base.advanced(by: offset).assumingMemoryBound(to: UInt8.self)
+        let gray = pixel[1]
+        if let minimum { precondition(gray >= minimum, "Expected bright telemetry cell, got \(gray)") }
+        if let maximum { precondition(gray <= maximum, "Expected dark telemetry cell, got \(gray)") }
+    }
+
+    static func telemetryPacket(in buffer: CVPixelBuffer) throws -> [UInt8] {
+        guard CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_32BGRA,
+              CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess else {
+            throw NSError(domain: "NinebotCanvasSmoke", code: 3)
+        }
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(buffer),
+              CVPixelBufferGetWidth(buffer) == 848, CVPixelBufferGetHeight(buffer) == 480 else {
+            throw NSError(domain: "NinebotCanvasSmoke", code: 4)
+        }
+        let rowBytes = CVPixelBufferGetBytesPerRow(buffer)
+        var bytes = [UInt8](repeating: 0, count: 11)
+        for bitIndex in 0..<88 {
+            let x0 = 64 + (bitIndex % 44) * 16 + 4
+            let y0 = 448 + (bitIndex / 44) * 16 + 4
+            var bright = 0
+            for y in 0..<8 {
+                for x in 0..<8 {
+                    let pixel = base.advanced(by: (y0 + y) * rowBytes + (x0 + x) * 4)
+                    if pixel.load(fromByteOffset: 1, as: UInt8.self) > 127 { bright += 1 }
+                }
+            }
+            if bright >= 32 { bytes[bitIndex / 8] |= 1 << (7 - bitIndex % 8) }
+        }
+        return bytes
     }
 
     static func overlay(_ color: CIColor) throws -> CGImage {

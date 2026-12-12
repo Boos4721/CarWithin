@@ -136,6 +136,13 @@ final class NativeReceiver {
         }
     }
 
+    func setBMSTelemetry(_ sample: ANTBMSSample?) {
+        let telemetry = NinebotBMSTelemetry(reading: sample?.reading, sampledAt: sample?.uptime ?? 0)
+        queue.async { [weak self] in
+            self?.ninebot.setBMSTelemetry(telemetry)
+        }
+    }
+
     /// 手动重置 ZXMOTO EYLink 链路（设置页「重置 EYLink 连接」按钮）。
     func reconnectEylinkLink() {
         eylink.reconnectNow()

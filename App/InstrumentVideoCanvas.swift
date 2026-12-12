@@ -4,6 +4,77 @@ import CoreVideo
 import Foundation
 import ImageIO
 
+/// Read-only ANT values embedded in the 5-inch Ninebot video stream for the E80 theme.
+/// The instrument reads the corresponding pixel cells before drawing its native status bars.
+struct NinebotBMSTelemetry: Equatable, Sendable {
+    static let marker: UInt8 = 0xB2
+    static let version: UInt8 = 0x10
+
+    let isValid: Bool
+    let voltageCentiVolts: UInt16
+    let currentDeciAmps: Int16
+    let powerWatts: Int32
+    private let sampledAt: TimeInterval
+
+    init(reading: ANTBMSReading?, sampledAt: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        self.sampledAt = sampledAt
+        guard let reading, reading.family == .ant,
+              reading.available.isSuperset(of: ["voltage", "current", "power"]),
+              reading.voltage.isFinite, (0.01...650).contains(reading.voltage),
+              reading.current.isFinite,
+              let power = Int32(exactly: reading.power) else {
+            isValid = false
+            voltageCentiVolts = 0
+            currentDeciAmps = 0
+            powerWatts = 0
+            return
+        }
+        let voltage = (reading.voltage * 100).rounded()
+        let current = (reading.current * 10).rounded()
+        guard voltage > 0, voltage <= Double(UInt16.max),
+              current >= Double(Int16.min), current <= Double(Int16.max) else {
+            isValid = false
+            voltageCentiVolts = 0
+            currentDeciAmps = 0
+            powerWatts = 0
+            return
+        }
+        isValid = true
+        voltageCentiVolts = UInt16(voltage)
+        currentDeciAmps = Int16(current)
+        powerWatts = power
+    }
+
+    var packet: [UInt8] { packet(at: ProcessInfo.processInfo.systemUptime) }
+
+    func packet(at now: TimeInterval) -> [UInt8] {
+        let valid = isValid && sampledAt.isFinite && now >= sampledAt && now - sampledAt <= 5
+        var bytes: [UInt8] = [Self.marker, Self.version | (valid ? 1 : 0)]
+        let voltage = valid ? voltageCentiVolts : 0
+        let current = UInt16(bitPattern: valid ? currentDeciAmps : 0)
+        let power = UInt32(bitPattern: valid ? powerWatts : 0)
+        bytes.append(UInt8(truncatingIfNeeded: voltage))
+        bytes.append(UInt8(truncatingIfNeeded: voltage >> 8))
+        bytes.append(UInt8(truncatingIfNeeded: current))
+        bytes.append(UInt8(truncatingIfNeeded: current >> 8))
+        for shift in stride(from: 0, through: 24, by: 8) {
+            bytes.append(UInt8(truncatingIfNeeded: power >> shift))
+        }
+        bytes.append(Self.crc8(bytes))
+        return bytes
+    }
+
+    static func crc8<S: Sequence>(_ bytes: S) -> UInt8 where S.Element == UInt8 {
+        bytes.reduce(UInt8(0)) { partial, byte in
+            var crc = partial ^ byte
+            for _ in 0..<8 {
+                crc = crc & 0x80 == 0 ? crc &<< 1 : (crc &<< 1) ^ 0x07
+            }
+            return crc
+        }
+    }
+}
+
 /// Shared canvas for Ninebot JPEG and Ninebot/ZEEHO H.264 outputs. Used only on the output queue.
 final class InstrumentVideoCanvas {
     private var bmsImage: CGImage?
@@ -117,26 +188,30 @@ final class InstrumentVideoCanvas {
         return buffer
     }
 
-    func fittedImage(_ image: CVPixelBuffer, width: Int, height: Int) throws -> CVPixelBuffer {
+    func fittedImage(_ image: CVPixelBuffer, width: Int, height: Int,
+                     telemetrySignal: NinebotBMSTelemetry? = nil) throws -> CVPixelBuffer {
         let sourceWidth = CVPixelBufferGetWidth(image)
         let sourceHeight = CVPixelBufferGetHeight(image)
-        if bmsOverlay == nil, sourceWidth == width, sourceHeight == height { return image }
-        if bmsOverlay == nil, let scaled = try pixelScaler.aspectFit(image, width: width, height: height) { return scaled }
+        if bmsOverlay == nil, telemetrySignal == nil, sourceWidth == width, sourceHeight == height { return image }
+        if bmsOverlay == nil, telemetrySignal == nil,
+           let scaled = try pixelScaler.aspectFit(image, width: width, height: height) { return scaled }
         let buffer = try makeBuffer(width: width, height: height)
         let bounds = CGRect(x: 0, y: 0, width: width, height: height)
-        // Fast path for 1:1 32BGRA frames: copy pixels directly and alpha-blend only the
-        // pre-scaled BMS card region, avoiding full-frame CIContext CPU rasterization in background.
+        // Fast path for 1:1 32BGRA frames: copy pixels directly, alpha-blend the optional
+        // BMS card, and add the small E80 telemetry signal without rasterizing the full frame.
         if sourceWidth == width, sourceHeight == height,
-           let bmsImage,
            CVPixelBufferGetPixelFormatType(image) == kCVPixelFormatType_32BGRA,
            !CVPixelBufferIsPlanar(image),
+           (bmsImage != nil || telemetrySignal != nil),
            compositeDirect(source: image, destination: buffer, overlay: bmsImage, in: bounds) {
+            if let telemetrySignal { writeTelemetrySignal(telemetrySignal, into: buffer, width: width, height: height) }
             return buffer
         }
         let context = ensureCompositor()
         autoreleasepool {
             context.render(fittedCanvas(image, in: bounds), to: buffer, bounds: bounds, colorSpace: colorSpace)
         }
+        if let telemetrySignal { writeTelemetrySignal(telemetrySignal, into: buffer, width: width, height: height) }
         return buffer
     }
 
@@ -175,7 +250,7 @@ final class InstrumentVideoCanvas {
         return created
     }
 
-    private func compositeDirect(source: CVPixelBuffer, destination: CVPixelBuffer, overlay: CGImage, in bounds: CGRect) -> Bool {
+    private func compositeDirect(source: CVPixelBuffer, destination: CVPixelBuffer, overlay: CGImage?, in bounds: CGRect) -> Bool {
         autoreleasepool {
             guard CVPixelBufferLockBaseAddress(source, .readOnly) == kCVReturnSuccess else { return false }
             defer { CVPixelBufferUnlockBaseAddress(source, .readOnly) }
@@ -198,6 +273,7 @@ final class InstrumentVideoCanvas {
                            copyBytes)
                 }
             }
+            guard let overlay else { return true }
             let rawFrame = bmsConfiguration.overlayFrame(in: bounds, imageSize: CGSize(width: overlay.width, height: overlay.height))
             guard rawFrame.width >= 1, rawFrame.height >= 1 else { return true }
             let overlayWidth = max(1, Int(rawFrame.width.rounded()))
@@ -220,6 +296,35 @@ final class InstrumentVideoCanvas {
             context.interpolationQuality = .none
             context.draw(prepared, in: CGRect(x: 0, y: 0, width: overlayWidth, height: overlayHeight))
             return true
+        }
+    }
+
+    private func writeTelemetrySignal(_ signal: NinebotBMSTelemetry, into buffer: CVPixelBuffer, width: Int, height: Int) {
+        // Two rows of 16x16 monochrome cells fit in the E80's native bottom status bar.
+        // That bar hides the cells from view while the decoded CarPlay pixels remain readable.
+        let cellSize = 16, columns = 44, startX = 64, startY = 448
+        guard width == 848, height == 480,
+              CVPixelBufferLockBaseAddress(buffer, []) == kCVReturnSuccess else { return }
+        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+        guard let base = CVPixelBufferGetBaseAddress(buffer) else { return }
+        let rowBytes = CVPixelBufferGetBytesPerRow(buffer)
+        guard rowBytes >= width * 4 else { return }
+        let bytes = signal.packet
+        for bitIndex in 0..<(bytes.count * 8) {
+            let bit = bytes[bitIndex / 8] & (1 << (7 - bitIndex % 8)) != 0
+            let x = startX + (bitIndex % columns) * cellSize
+            let y = startY + (bitIndex / columns) * cellSize
+            let level: UInt8 = bit ? 235 : 16
+            for dy in 0..<cellSize {
+                let row = base.advanced(by: (y + dy) * rowBytes + x * 4)
+                for dx in 0..<cellSize {
+                    let pixel = row.advanced(by: dx * 4)
+                    pixel.storeBytes(of: level, toByteOffset: 0, as: UInt8.self)
+                    pixel.storeBytes(of: level, toByteOffset: 1, as: UInt8.self)
+                    pixel.storeBytes(of: level, toByteOffset: 2, as: UInt8.self)
+                    pixel.storeBytes(of: 255, toByteOffset: 3, as: UInt8.self)
+                }
+            }
         }
     }
 
