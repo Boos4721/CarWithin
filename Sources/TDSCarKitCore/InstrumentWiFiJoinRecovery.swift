@@ -8,7 +8,11 @@ public struct InstrumentWiFiJoinReadiness {
 
     /// Call at spaced observations. Unknown/different SSIDs and unusable addresses break stability.
     public mutating func observe(ssid: String?, address: String?) -> Bool {
-        guard !selectedSSID.isEmpty, ssid == selectedSSID, let address, Self.isUsable(address) else {
+        guard !selectedSSID.isEmpty, ssid == selectedSSID, let address else {
+            previousAddress = nil
+            return false
+        }
+        guard Self.isUsableIPAddress(address) else {
             previousAddress = nil
             return false
         }
@@ -17,7 +21,7 @@ public struct InstrumentWiFiJoinReadiness {
         return ready
     }
 
-    private static func isUsable(_ address: String) -> Bool {
+    public static func isUsableIPAddress(_ address: String) -> Bool {
         let parts = address.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 4 else { return false }
         let bytes = parts.compactMap { part -> UInt8? in
@@ -25,7 +29,8 @@ public struct InstrumentWiFiJoinReadiness {
             return UInt8(part)
         }
         guard bytes.count == 4 else { return false }
-        return bytes[0] != 0 && bytes[0] != 127 && bytes[0] < 224 &&
+        let linkLocal = bytes[0] == 169 && bytes[1] == 254
+        return bytes[0] != 0 && bytes[0] != 127 && bytes[0] < 224 && !linkLocal &&
             address != "255.255.255.255"
     }
 }

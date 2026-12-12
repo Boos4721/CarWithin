@@ -6,6 +6,8 @@
 
 CarWithin runs CarPlay on the same iPhone that generates its interface. Use CarPlay directly on your iPhone for navigation and music, or send the display to a head unit, tablet, computer, or another phone on the local network. A receiving browser can send touch input back to CarPlay.
 
+The current development branch also includes a **Universal 5-Inch Dashboard** profile for the E80CMK2 firmware theme work. It reuses the existing Ninebot five-inch projection protocol and adds quick access to the selected dashboard Wi-Fi, Shortcuts, optional vehicle pairing, and ANT BMS. Full-screen output, wheel input, and extended operation still need confirmation on an E80CMK2 vehicle.
+
 ![CarWithin connection diagram showing playback on iPhone and output to a browser, wireless CarLife, compatible dashboards, or experimental AirPlay.](docs/images/carwithin-connections-en.png)
 
 ## Download and install
